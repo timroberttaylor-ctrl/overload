@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 
 import { isoDate } from '@/core/dates';
 import type { DB } from '@/db/types';
+import { markBackedUp } from '@/db/repositories/backup';
 
 import { backupToJson, buildBackup, buildCsvFiles, parseBackup, restoreBackup } from './export';
 import { MAX_BACKUP_BYTES } from './validate';
@@ -63,6 +64,8 @@ async function shareText(fileName: string, contents: string, mimeType: string) {
 
 export async function shareBackup(db: DB) {
   await shareText(`ovrld-backup-${isoDate()}.json`, backupToJson(buildBackup(db)), 'application/json');
+  // The share sheet can't tell us where (or whether) the file was saved; it was offered, which is what we track.
+  markBackedUp(db);
 }
 
 const CSV_EXPORTS = new Set(['workout_log.csv', 'bodyweights.csv']);

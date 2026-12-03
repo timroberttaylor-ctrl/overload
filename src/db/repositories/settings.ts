@@ -21,6 +21,12 @@ export type AppSettings = {
   appleHealth: boolean;
   /** Optional RPG-style levels, ranks and titles worked out from the training log */
   levelMode: boolean;
+  /** Stop the phone locking while a workout is open */
+  keepScreenOn: boolean;
+  /** When a full backup was last exported (ms since epoch; 0 = never) */
+  lastBackupAt: number;
+  /** Backup reminder hidden until this time (ms since epoch; 0 = not snoozed) */
+  backupReminderSnoozedUntil: number;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -34,6 +40,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onboarded: false,
   appleHealth: false,
   levelMode: false,
+  keepScreenOn: true,
+  lastBackupAt: 0,
+  backupReminderSnoozedUntil: 0,
 };
 
 const KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[];
@@ -50,6 +59,9 @@ const VALID: { [K in keyof AppSettings]: (v: unknown) => v is AppSettings[K] } =
   onboarded: (v): v is boolean => typeof v === 'boolean',
   appleHealth: (v): v is boolean => typeof v === 'boolean',
   levelMode: (v): v is boolean => typeof v === 'boolean',
+  keepScreenOn: (v): v is boolean => typeof v === 'boolean',
+  lastBackupAt: (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+  backupReminderSnoozedUntil: (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0,
 };
 
 /**

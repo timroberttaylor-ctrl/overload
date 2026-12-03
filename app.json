@@ -74,8 +74,8 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "OVRLD does not read your Health data. This permission text is required by Apple for any app that connects to Health.",
-          "NSHealthUpdateUsageDescription": "OVRLD saves your finished workouts to Apple Health so they count toward your activity.",
+          "NSHealthShareUsageDescription": "OVRLD connects to Apple Health only to record the strength workouts you finish in the app. It does not read your existing Health data.",
+          "NSHealthUpdateUsageDescription": "OVRLD saves each strength workout you finish (type, start and end time) to Apple Health so it counts toward your activity and rings.",
           "background": false
         }
       ]

@@ -6,7 +6,7 @@ import { Alert, Linking, Platform, View } from 'react-native';
 import { RecoveryDataCard } from '@/components/recovery-data-card';
 import { appleHealthAvailable, connectAppleHealth } from '@/integrations/apple-health';
 import { checkAndApplyUpdate, updateInfo } from '@/integrations/app-updates';
-import { feedbackUrl, PRIVACY_URL, SUPPORT_URL } from '@/constants/links';
+import { FEEDBACK_EMAIL, feedbackMailto, feedbackUrl, PRIVACY_URL, SUPPORT_URL } from '@/constants/links';
 import { Body, Button, Card, Eyebrow, H1, H2, Pill, Row, Screen, Small, Toggle } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppearance } from '@/state/appearance';
@@ -15,15 +15,23 @@ import { getDb } from '@/db/client';
 import { MEDIA_CREDIT } from '@/db/seed/exercise-media';
 import { getSettings, updateSettings, type AppSettings } from '@/db/repositories/settings';
 import { useDbQuery } from '@/hooks/use-db-query';
+import { backupAge } from '@/core/backup-reminder';
 
 const PLATE_STEPS = [1, 1.25, 2.5, 5];
+const appVersion = Constants.expoConfig?.version ?? '';
+const osLabel = `${Platform.OS} ${Platform.Version}`;
 const CHANGEOVER_STEPS = [0, 10, 15, 20, 30];
 
 export default function SettingsScreen() {
   const t = useTheme();
   const setAppearance = useAppearance((a) => a.setAppearance);
   const setLevelMode = useAppearance((a) => a.setLevelMode);
-  const [s, refresh] = useDbQuery((db) => getSettings(db));
+  const [s, refreshSettings] = useDbQuery((db) => getSettings(db));
+  const [lastBackup, refreshBackup] = useDbQuery((db) => backupAge(getSettings(db).lastBackupAt, Date.now()));
+  const refresh = () => {
+    refreshSettings();
+    refreshBackup();
+  };
   const [busy, setBusy] = useState(false);
   if (!s) return null;
 
@@ -163,12 +171,17 @@ export default function SettingsScreen() {
           ))}
         </Row>
         <Small>A short countdown from one superset exercise to the next; the full rest comes after the round.</Small>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <Body style={{ flex: 1 }}>Keep the screen on during a workout</Body>
+          <Toggle value={s.keepScreenOn} onValueChange={(v) => set({ keepScreenOn: v })} />
+        </Row>
       </Card>
 
       <Card>
         <H2>Your data</H2>
         <Small>Everything lives on this phone. Back up regularly; a backup restores everything.</Small>
-        <Button title="Export backup (JSON)" icon="cloud-download-outline" onPress={() => run('Export', () => shareBackup(getDb()))} disabled={busy} />
+        <Body muted>Last backup exported: {lastBackup}</Body>
+        <Button title="Export backup (JSON)" icon="cloud-upload-outline" onPress={() => run('Export', async () => { await shareBackup(getDb()); refresh(); })} disabled={busy} />
         <Button title="Export workout log (CSV)" variant="secondary" onPress={() => run('Export', () => shareCsv(getDb()))} disabled={busy} />
         <Button title="Export body weight (CSV)" variant="secondary" onPress={() => run('Export', () => shareCsv(getDb(), 'bodyweights.csv'))} disabled={busy} />
         <Button title="Restore from backup…" variant="ghost" icon="refresh" onPress={restore} disabled={busy} />
@@ -176,19 +189,30 @@ export default function SettingsScreen() {
 
       <Card>
         <H2>About</H2>
-        <Small>OVRLD doesn’t collect anything: no account, no analytics, no ads. Your training data never leaves this phone unless you export it.</Small>
+        <Small>No account, no analytics, no ads. Your training data never leaves this phone unless you export it. The app only checks for updates, using a random install ID.</Small>
         <Row>
           <Button compact variant="secondary" icon="shield-checkmark-outline" title="Privacy policy" onPress={() => Linking.openURL(PRIVACY_URL).catch(() => Alert.alert('Could not open the privacy policy'))} />
           <Button compact variant="ghost" icon="help-circle-outline" title="Help & support" onPress={() => Linking.openURL(SUPPORT_URL).catch(() => Alert.alert('Could not open the support page'))} />
         </Row>
+        {FEEDBACK_EMAIL ? (
+          <Button
+            compact
+            variant="secondary"
+            icon="mail-outline"
+            title="Email feedback or report a bug"
+            onPress={() =>
+              Linking.openURL(feedbackMailto(appVersion, osLabel)).catch(() =>
+                Alert.alert('No email app found', `Send your feedback to ${FEEDBACK_EMAIL}.`),
+              )
+            }
+          />
+        ) : null}
         <Button
           compact
-          variant="secondary"
-          icon="chatbubble-ellipses-outline"
-          title="Send feedback or report a bug"
-          onPress={() =>
-            Linking.openURL(feedbackUrl(Constants.expoConfig?.version ?? '', `${Platform.OS} ${Platform.Version}`)).catch(() => Alert.alert('Could not open the feedback page'))
-          }
+          variant={FEEDBACK_EMAIL ? 'ghost' : 'secondary'}
+          icon="logo-github"
+          title={FEEDBACK_EMAIL ? 'Report on GitHub (public)' : 'Send feedback or report a bug'}
+          onPress={() => Linking.openURL(feedbackUrl(appVersion, osLabel)).catch(() => Alert.alert('Could not open the feedback page'))}
         />
       </Card>
 

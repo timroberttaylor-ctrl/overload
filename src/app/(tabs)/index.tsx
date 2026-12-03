@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 
+import { BackupReminderCard } from '@/components/backup-reminder-card';
 import { DayPlanList } from '@/components/day-plan';
 import { TrainStatus, type DailyQuest } from '@/components/level/train-status';
 import { RecoveryCard } from '@/components/recovery-card';
@@ -160,6 +161,8 @@ export default function TrainScreen() {
       )}
 
       {level ? <TrainStatus profile={level.profile} quest={level.quest} onPress={() => router.push('/level')} /> : null}
+
+      {inProgress ? null : <BackupReminderCard />}
 
       {/* In progress */}
       {inProgress ? (

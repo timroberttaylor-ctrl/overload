@@ -9,6 +9,7 @@ import { SetRow, type SetValues } from '@/components/set-row';
 import { HistorySheet } from '@/components/history-sheet';
 import { saveWorkoutToHealth } from '@/integrations/apple-health';
 import { NoteSheet } from '@/components/note-sheet';
+import { KeepScreenOn } from '@/components/keep-awake';
 import { PrToast, type PrToastData } from '@/components/pr-toast';
 import { SwapSheet } from '@/components/swap-sheet';
 import { TempoChip } from '@/components/tempo-chip';
@@ -476,6 +477,8 @@ export default function SessionScreen() {
         {live ? <Button title="Finish workout" icon="flag" onPress={finish} /> : <Small>Edits to a finished workout are saved as you leave each field.</Small>}
         {live ? <Small>Tip: long-press a set to add a note or remove it. Everything is saved on the phone as you go.</Small> : null}
       </ScrollView>
+
+      {live && settings.keepScreenOn ? <KeepScreenOn /> : null}
 
       {live && restEndsAt ? (
         <RestTimer key={rest.key} title={rest.title} endsAt={restEndsAt} sound={settings.restCountdownSound} onChange={(v) => (v == null ? endRest() : setRestEndsAt(v))} onDone={onRestDone} nextLabel={nextLabel} />
