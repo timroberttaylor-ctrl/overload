@@ -10,6 +10,8 @@ import { cancelRestAlert, scheduleRestAlert } from '@/integrations/rest-alert';
 
 const TICK = require('../../assets/sounds/rest-tick.wav');
 const DONE = require('../../assets/sounds/rest-done.wav');
+/** Short count-in beeps before the go beep (scripts/make-rest-sounds.py makes the sounds) */
+const COUNT_IN = 2;
 
 function beep(p: AudioPlayer) {
   try {
@@ -82,10 +84,11 @@ export function RestTimer({
   }, [startedAt, endsAt, nextLabel]);
 
   useEffect(() => {
-    // Count in the last 5 seconds (5, 4, 3, 2, 1); the final, longer beep at 0 means go.
-    if (sound && left >= 1 && left <= 5 && lastBeep.current !== left) {
+    // "beep, beep, BEEP": short beeps at 2 and 1, then the louder, higher, longer go beep at 0.
+    if (left >= 1 && left <= COUNT_IN && lastBeep.current !== left) {
       lastBeep.current = left;
-      beep(tick);
+      if (sound) beep(tick);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     if (left === 0) {
       if (sound) beep(done);

@@ -161,7 +161,7 @@ export default function SettingsScreen() {
           <Toggle value={s.autoAdvanceAfterRest} onValueChange={(v) => set({ autoAdvanceAfterRest: v })} />
         </Row>
         <Row style={{ justifyContent: 'space-between' }}>
-          <Body style={{ flex: 1 }}>Count down the last 5 seconds of rest (the final beep means go)</Body>
+          <Body style={{ flex: 1 }}>Beep at the end of rest: beep, beep, BEEP means go</Body>
           <Toggle value={s.restCountdownSound} onValueChange={(v) => set({ restCountdownSound: v })} />
         </Row>
         <Body>Changeover between superset exercises</Body>
