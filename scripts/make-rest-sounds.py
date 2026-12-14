@@ -1,6 +1,7 @@
 """Generate the rest-timer sounds (original, synthesised; no third-party audio).
 
-  rest-tick.wav  the two count-in beeps ("beep, beep"): 660 Hz, short, medium level
+  rest-tick.wav  the two count-in beeps ("beep, beep"): 660 Hz with a strong octave (phone speakers
+                 are weak below ~1 kHz, so the octave carries it), 150 ms, fairly loud
   rest-done.wav  the go signal ("BEEP"): a fifth higher (990 Hz), longer, near full level,
                  with a soft octave overtone so it carries over gym music without being shrill
 
@@ -35,6 +36,6 @@ def save(name, sig):
         w.writeframes(data.tobytes())
 
 
-save('rest-tick.wav', tone([(660, 1.0), (1320, 0.12)], 0.12, 0.6, release=0.04))
+save('rest-tick.wav', tone([(660, 1.0), (1320, 0.45)], 0.15, 0.8, release=0.05))
 save('rest-done.wav', tone([(990, 1.0), (1980, 0.18), (495, 0.15)], 0.65, 0.95, release=0.18))
 print('wrote', OUT / 'rest-tick.wav', OUT / 'rest-done.wav')

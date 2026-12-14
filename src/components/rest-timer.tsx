@@ -13,10 +13,20 @@ const DONE = require('../../assets/sounds/rest-done.wav');
 /** Short count-in beeps before the go beep (scripts/make-rest-sounds.py makes the sounds) */
 const COUNT_IN = 2;
 
+/**
+ * Play a sound from its start. A player that has already played sits at its end, and its
+ * rewind (seekTo) is asynchronous: calling play() before it completes plays silence. So a
+ * fresh player plays straight away, and a used one rewinds first.
+ */
 function beep(p: AudioPlayer) {
   try {
-    p.seekTo(0);
-    p.play();
+    if (p.currentTime > 0) {
+      p.seekTo(0)
+        .then(() => p.play())
+        .catch(() => {});
+    } else {
+      p.play();
+    }
   } catch {
     // Sound is a nicety; never break the timer over it.
   }
@@ -47,7 +57,9 @@ export function RestTimer({
   const insets = useSafeAreaInsets();
   const [now, setNow] = useState(() => Date.now());
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
-  const tick = useAudioPlayer(TICK);
+  // One player per beep, so "beep, beep" never waits on a rewind between them.
+  const tick2 = useAudioPlayer(TICK);
+  const tick1 = useAudioPlayer(TICK);
   const done = useAudioPlayer(DONE);
   const lastBeep = useRef<number | null>(null);
 
@@ -87,7 +99,7 @@ export function RestTimer({
     // "beep, beep, BEEP": short beeps at 2 and 1, then the louder, higher, longer go beep at 0.
     if (left >= 1 && left <= COUNT_IN && lastBeep.current !== left) {
       lastBeep.current = left;
-      if (sound) beep(tick);
+      if (sound) beep(left === 2 ? tick2 : tick1);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     if (left === 0) {
@@ -95,7 +107,7 @@ export function RestTimer({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onDone();
     }
-  }, [left, onDone, sound, tick, done]);
+  }, [left, onDone, sound, tick1, tick2, done]);
 
   const mm = Math.floor(left / 60);
   const ss = String(left % 60).padStart(2, '0');
