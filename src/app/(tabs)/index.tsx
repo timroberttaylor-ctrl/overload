@@ -461,7 +461,8 @@ function levelState(db: DB, enrolment: ReturnType<typeof getActiveEnrolment>, to
   const profile = getLevelProfile(db, today);
   const cleared = profile.log.find((l) => l.date === today);
   if (cleared) return { profile, quest: { name: cleared.name, reward: cleared.xp, done: true } };
-  if (!enrolment) return { profile };
+  // No program: any logged workout clears today's quest (a typical session is about 12 working sets).
+  if (!enrolment) return { profile, quest: { name: 'any workout', reward: questReward(12, profile.weekSessions), done: false } };
   const next = programDayPlan(db, enrolment, enrolment.currentDayIndex);
   if (next.day.isRest) return { profile, quest: { rest: true } };
   const sets = next.slots.reduce((n, s) => n + s.workingSets, 0);

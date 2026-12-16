@@ -3,11 +3,12 @@ import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { KEYBOARD_DONE_ID } from '@/components/keyboard-done';
+import { MONO } from '@/components/level/system-panel';
 import { setCompact } from '@/core/set-text';
 import { parseWeightInput, weightInputValue, type WeightUnit } from '@/core/units';
 import type { SetLog } from '@/db/repositories/sessions';
 import { effortBand, effortCode, setCode, type SetKind } from '@/constants/colour-codes';
-import { useSchemeName, useTheme } from '@/hooks/use-theme';
+import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
 import { useKeyboardAction } from '@/state/keyboard-action';
 
 export type SetValues = { weightKg: number | null; reps: number | null; rpe: number | null };
@@ -51,6 +52,7 @@ type Field = 'weight' | 'reps' | 'rpe';
 export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSaveDraft, onToggle, onLongPress, onChipPress }: Props) {
   const t = useTheme();
   const scheme = useSchemeName();
+  const hud = useHud();
   const [w, setW] = useState(weightInputValue(set.weightKg, unit));
   const [r, setR] = useState(set.reps != null ? String(set.reps) : '');
   const [rpe, setRpe] = useState(set.rpe != null ? String(set.rpe) : '');
@@ -79,10 +81,11 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
     clearAction(owner(f));
     save();
   };
-  const input = [styles.input, { color: done ? t.textSecondary : t.text, borderColor: highlighted && !done ? t.accent : 'transparent', backgroundColor: t.backgroundSelected }];
+  const input = [styles.input, { color: done ? t.textSecondary : t.text, borderColor: highlighted && !done ? t.accent : 'transparent', backgroundColor: t.backgroundSelected }, hud && styles.hudBox];
   // Set type: warm-up muted, working green, to-failure rose, a record gold.
   const kind: SetKind = set.setType === 'warmup' ? 'warmup' : pr && done ? 'pr' : set.toFailure ? 'failure' : 'working';
-  const kc = setCode(kind, scheme);
+  // Level Up mode: working sets glow in the HUD blue instead of the usual green.
+  const kc = hud && kind === 'working' ? { solid: t.accent, tint: t.accentDim, text: t.accent } : setCode(kind, scheme);
   const chipBg = kind === 'warmup' ? t.backgroundSelected : done ? kc.solid : kc.tint;
   const chipFg = kind === 'warmup' ? t.textSecondary : done ? t.accentText : kc.text;
   // Effort: the RPE box tints with how hard the set was.
@@ -91,7 +94,7 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
   const rpeInput = [...input, ec ? { backgroundColor: ec.tint, color: ec.text } : null];
 
   return (
-    <Pressable onLongPress={onLongPress} style={[styles.row, done && { backgroundColor: t.accentDim }]}>
+    <Pressable onLongPress={onLongPress} style={[styles.row, done && { backgroundColor: t.accentDim }, hud && styles.hudBox]}>
       <Pressable
         onPress={onChipPress}
         disabled={!onChipPress}
@@ -99,12 +102,12 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
         accessibilityLabel={`Set ${label} options`}
         accessibilityHint="Change set type, add a note or delete the set"
         hitSlop={6}
-        style={[styles.labelChip, { backgroundColor: chipBg }]}
+        style={[styles.labelChip, { backgroundColor: chipBg }, hud && styles.hudChip]}
       >
         {kind === 'pr' ? (
           <Ionicons name="trophy" size={15} color={chipFg} accessibilityLabel="New record" />
         ) : (
-          <Text style={[styles.label, { color: chipFg }]} accessibilityLabel={kind === 'failure' ? `${label}, to failure` : undefined}>
+          <Text style={[styles.label, { color: chipFg }, hud && { fontFamily: MONO }]} accessibilityLabel={kind === 'failure' ? `${label}, to failure` : undefined}>
             {kind === 'failure' ? 'F' : label}
           </Text>
         )}
@@ -124,7 +127,7 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
           accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}. Tap to use` : 'No previous set'}
           style={styles.prev}
         >
-          <Text style={[styles.prevText, { color: t.textSecondary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+          <Text style={[styles.prevText, { color: t.textSecondary }, hud && { fontFamily: MONO, fontSize: 12 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {previous ? setCompact(previous, unit) : '–'}
           </Text>
         </Pressable>
@@ -193,7 +196,12 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
           onPress={() => onToggle?.(values())}
           accessibilityRole="button"
           accessibilityLabel={done ? `Undo ${label}` : `Log ${label}`}
-          style={[styles.tick, { backgroundColor: done ? t.accent : 'transparent', borderColor: done ? t.accent : t.border }]}
+          style={[
+            styles.tick,
+            { backgroundColor: done ? t.accent : 'transparent', borderColor: done ? t.accent : t.border },
+            hud && styles.hudBox,
+            hud && done && { shadowColor: t.accent, shadowOpacity: 0.8, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+          ]}
         >
           <Ionicons name="checkmark" size={20} color={done ? t.accentText : t.textSecondary} />
         </Pressable>
@@ -209,6 +217,8 @@ const styles = StyleSheet.create({
   cell: { flex: 1.4 },
   cellSmall: { flex: 1 },
   input: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 8, fontSize: 17, fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'] },
+  hudBox: { borderRadius: 3 },
+  hudChip: { borderRadius: 2 },
   prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 42 },
   prevText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   tick: { width: 44, height: 42, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },

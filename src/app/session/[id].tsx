@@ -6,6 +6,8 @@ import { Alert, Keyboard, Platform, Pressable, ScrollView, Text, View, type Layo
 import { ActionSheet, type SheetAction } from '@/components/action-sheet';
 import { ExerciseDemo } from '@/components/exercise-demo';
 import { ExercisePicker } from '@/components/exercise-picker';
+import { QuestTracker } from '@/components/level/quest-tracker';
+import { liveSessionXp } from '@/db/repositories/leveling';
 import { UndoBar, type UndoData } from '@/components/undo-bar';
 import { RestTimer } from '@/components/rest-timer';
 import { SetRow, type SetValues } from '@/components/set-row';
@@ -53,8 +55,9 @@ import {
   type SetLog,
 } from '@/db/repositories/sessions';
 import { useDbQuery } from '@/hooks/use-db-query';
-import { useSchemeName, useTheme } from '@/hooks/use-theme';
+import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
 import { groupName, seriesCode, seriesLabels } from '@/constants/colour-codes';
+import { MONO } from '@/components/level/system-panel';
 
 function Elapsed({ since }: { since: number }) {
   const t = useTheme();
@@ -98,10 +101,18 @@ export default function SessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const t = useTheme();
   const scheme = useSchemeName();
-  const [data, refresh] = useDbQuery((db) => ({
-    detail: getSessionDetail(db, id),
-    settings: getSettings(db),
-  }));
+  const hud = useHud();
+  /** Corner radius for boxes inside cards: square-ish in the Level Up HUD */
+  const boxRadius = hud ? 4 : 10;
+  const [data, refresh] = useDbQuery((db) => {
+    const settings = getSettings(db);
+    return {
+      detail: getSessionDetail(db, id),
+      settings,
+      // Level Up mode: what finishing now would earn
+      quest: settings.levelMode ? liveSessionXp(db, id) : null,
+    };
+  });
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   /** Each new rest gets a fresh timer (its own start time, title and lock-screen activity) */
   const [rest, setRest] = useState<{ key: number; title: string }>({ key: 0, title: 'Rest' });
@@ -201,7 +212,7 @@ export default function SessionScreen() {
         setToast({ key: Date.now(), title: `New PR: ${fmt(v.weightKg)} × ${v.reps}`, detail: easedText ?? describePR(pr, fmt) });
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } else {
-        if (eased && easedText) setToast({ key: Date.now(), title: `Lighter for the rest: ${fmt(eased.toKg)}`, detail: easedText });
+        if (eased && easedText) setToast({ key: Date.now(), title: `Lighter for the rest: ${fmt(eased.toKg)}`, detail: easedText, kind: 'info' });
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       }
       // Superset round: a short changeover to the next exercise, the full rest after the last one.
@@ -396,6 +407,8 @@ export default function SessionScreen() {
           {!live ? <Small>Fixing this workout: edit any number, tick or untick sets, add or delete sets and exercises. Changes save as you go.</Small> : null}
         </View>
 
+        {live && data.quest ? <QuestTracker quest={data.quest} name={session.name} /> : null}
+
         {groups.length === 0 ? (
           <Card raised style={{ padding: 20, gap: 10, alignItems: 'center' }}>
             <Icon name="barbell-outline" size={30} color={t.accent} />
@@ -487,7 +500,7 @@ export default function SessionScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ expanded: historyOpen }}
                     accessibilityLabel={`Last time ${daysAgo(g.lastTime.date, today)}: ${setsText(g.lastTime.sets, unit)}. ${historyOpen ? 'Hide' : 'Show'} earlier lifts`}
-                    style={{ padding: 10, borderRadius: 10, backgroundColor: t.backgroundSelected, gap: 6 }}
+                    style={{ padding: 10, borderRadius: boxRadius, backgroundColor: t.backgroundSelected, gap: 6, borderWidth: hud ? 1 : 0, borderColor: t.border }}
                   >
                     <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                       <View style={{ flex: 1 }}>
@@ -569,11 +582,18 @@ export default function SessionScreen() {
                   onPress={() => guard('Add set', () => addSet(getDb(), session.id, g.exerciseOrder))}
                   accessibilityRole="button"
                   accessibilityLabel={`Add a set to ${g.exercise.name}`}
-                  style={({ pressed }) => ({ minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.border : t.backgroundSelected })}
+                  style={({ pressed }) => ({
+                    minHeight: 44,
+                    borderRadius: boxRadius,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: pressed ? t.border : t.backgroundSelected,
+                    ...(hud ? { borderWidth: 1, borderStyle: 'dashed' as const, borderColor: t.accent + '66' } : null),
+                  })}
                 >
                   <Row gap={6}>
                     <Icon name="add" size={18} color={t.accent} />
-                    <Small style={{ color: t.accent, fontWeight: '700', fontSize: 15 }}>Add set</Small>
+                    <Small style={hud ? { color: t.accent, fontWeight: '700', fontFamily: MONO, fontSize: 13, letterSpacing: 1.5 } : { color: t.accent, fontWeight: '700', fontSize: 15 }}>{hud ? 'ADD SET' : 'Add set'}</Small>
                   </Row>
                 </Pressable>
               </Card>
@@ -603,7 +623,7 @@ export default function SessionScreen() {
         <RestTimer key={rest.key} title={rest.title} endsAt={restEndsAt} sound={settings.restCountdownSound} onChange={(v) => (v == null ? endRest() : setRestEndsAt(v))} onDone={onRestDone} nextLabel={nextLabel} />
       ) : null}
 
-      <UndoBar data={undo} onHide={hideUndo} lift={live && restEndsAt ? 64 : 0} />
+      <UndoBar data={undo} onHide={hideUndo} lift={live && restEndsAt ? 76 : 0} />
 
       <PrToast toast={toast} onHide={hideToast} />
 

@@ -2,7 +2,9 @@ import { useEffect } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTheme } from '@/hooks/use-theme';
+import { useHud, useTheme } from '@/hooks/use-theme';
+
+import { HudCorners, MONO } from './level/system-panel';
 
 export type UndoData = { key: number; message: string; undo: () => void };
 
@@ -15,6 +17,7 @@ const SHOW_MS = 6000;
 export function UndoBar({ data, onHide, lift = 0 }: { data: UndoData | null; onHide: () => void; lift?: number }) {
   const t = useTheme();
   const bottom = useSafeAreaInsets().bottom;
+  const hud = useHud();
   useEffect(() => {
     if (!data) return;
     AccessibilityInfo.announceForAccessibility(`${data.message}. Undo available.`);
@@ -23,9 +26,13 @@ export function UndoBar({ data, onHide, lift = 0 }: { data: UndoData | null; onH
   }, [data, onHide]);
   if (!data) return null;
   return (
-    <View style={[styles.bar, { bottom: 12 + bottom + lift, backgroundColor: t.text }]} accessibilityLiveRegion="polite">
-      <Text style={[styles.msg, { color: t.background }]} numberOfLines={2}>
-        {data.message}
+    <View
+      style={[styles.bar, { bottom: 12 + bottom + lift, backgroundColor: t.text }, hud && { backgroundColor: t.backgroundElement, borderRadius: 4, borderWidth: 1, borderColor: t.accent + '66', shadowColor: t.accent, shadowOpacity: 0.6 }]}
+      accessibilityLiveRegion="polite"
+    >
+      {hud ? <HudCorners color={t.accent} /> : null}
+      <Text style={[styles.msg, { color: t.background }, hud && { color: t.text, fontFamily: MONO, fontSize: 13, letterSpacing: 1 }]} numberOfLines={2}>
+        {hud ? `› ${data.message.toUpperCase()}` : data.message}
       </Text>
       <Pressable
         onPress={() => {
@@ -37,7 +44,7 @@ export function UndoBar({ data, onHide, lift = 0 }: { data: UndoData | null; onH
         hitSlop={10}
         style={styles.btn}
       >
-        <Text style={{ color: t.accent, fontWeight: '800', fontSize: 15 }}>UNDO</Text>
+        <Text style={[{ color: t.accent, fontWeight: '800', fontSize: 15 }, hud && { fontFamily: MONO, letterSpacing: 1.6 }]}>UNDO</Text>
       </Pressable>
     </View>
   );

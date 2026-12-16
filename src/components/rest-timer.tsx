@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTheme } from '@/hooks/use-theme';
+import { useHud, useTheme } from '@/hooks/use-theme';
+import { HudCorners, MONO } from '@/components/level/system-panel';
 import { endRestActivity, startRestActivity, updateRestActivity } from '@/integrations/live-activity';
 import { cancelRestAlert, scheduleRestAlert } from '@/integrations/rest-alert';
 
@@ -55,6 +56,7 @@ export function RestTimer({
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const hud = useHud();
   const [now, setNow] = useState(() => Date.now());
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
   // One player per beep, so "beep, beep" never waits on a rewind between them.
@@ -112,9 +114,22 @@ export function RestTimer({
   const mm = Math.floor(left / 60);
   const ss = String(left % 60).padStart(2, '0');
   return (
-    <View style={[styles.bar, { backgroundColor: t.accent, bottom: 12 + insets.bottom }]}>
-      <Text style={[styles.time, { color: t.accentText }]} accessibilityRole="timer" accessibilityLabel={`${title}, ${mm} minutes ${left % 60} seconds left`}>
-        {title} {mm}:{ss}
+    <View
+      style={[
+        styles.bar,
+        { backgroundColor: t.accent, bottom: 12 + insets.bottom },
+        // Level Up mode: a dark system window with a glowing countdown
+        hud && { backgroundColor: t.backgroundElement, borderRadius: 4, borderWidth: 1, borderColor: t.accent + '88', shadowColor: t.accent, shadowOpacity: 0.7, shadowRadius: 12 },
+      ]}
+    >
+      {hud ? <HudCorners color={left <= COUNT_IN ? t.warning : t.accent} /> : null}
+      <Text
+        style={[
+          styles.time,
+          { color: t.accentText },
+          hud && { color: left <= COUNT_IN ? t.warning : t.accent, fontFamily: MONO, letterSpacing: 1.5, textShadowColor: t.accent, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
+        ]} accessibilityRole="timer" accessibilityLabel={`${title}, ${mm} minutes ${left % 60} seconds left`}>
+        {hud ? `${title.toUpperCase()} ${mm}:${ss}` : `${title} ${mm}:${ss}`}
       </Text>
       <View style={styles.actions}>
         <Btn label="−15" a11y="Remove 15 seconds" onPress={() => onChange(endsAt - 15_000)} />
@@ -127,9 +142,10 @@ export function RestTimer({
 
 function Btn({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
   const t = useTheme();
+  const hud = useHud();
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={4} style={[styles.btn, { borderColor: t.accentText }]}>
-      <Text style={{ color: t.accentText, fontWeight: '700' }}>{label}</Text>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={4} style={[styles.btn, { borderColor: t.accentText }, hud && { borderColor: t.accent + '88', borderRadius: 3 }]}>
+      <Text style={[{ color: t.accentText, fontWeight: '700' }, hud && { color: t.accent, fontFamily: MONO, letterSpacing: 1 }]}>{hud ? label.toUpperCase() : label}</Text>
     </Pressable>
   );
 }
