@@ -8,7 +8,6 @@ import { VolumeCard } from '@/components/volume-card';
 import { ExerciseThumb } from '@/components/exercise-thumb';
 import { Body, Card, Display, Eyebrow, H1, ListRow, Row, Screen, SectionHeader, Small, Tag } from '@/components/ui';
 import { StatTile, TrendChip } from '@/components/info';
-import { infoCode, muscleCode } from '@/constants/colour-codes';
 import { daysAgo } from '@/core/set-text';
 import { addDays, isoDate, parseIsoDate } from '@/core/dates';
 import { formatWeight } from '@/core/units';
@@ -19,11 +18,10 @@ import { currentProgramWeek, weekVolume } from '@/db/repositories/planner';
 import { e1rmTrend, listLoggedExercises, listSessions, sessionMuscles } from '@/db/repositories/sessions';
 import { getSettings } from '@/db/repositories/settings';
 import { useDbQuery } from '@/hooks/use-db-query';
-import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
+import { useHud, useTheme } from '@/hooks/use-theme';
 
 export default function ProgressScreen() {
   const t = useTheme();
-  const scheme = useSchemeName();
   const hud = useHud();
   const [data] = useDbQuery((db) => {
     const sessions = listSessions(db, 30);
@@ -60,9 +58,9 @@ export default function ProgressScreen() {
       <View style={{ gap: 6 }}>
         <Small>Last 30 days</Small>
         <Row gap={10} style={{ flexWrap: 'nowrap' }}>
-          <StatTile icon="barbell" value={String(last30.length)} label="Workouts" code={infoCode('up', scheme)} />
-          <StatTile icon="layers" value={String(last30.reduce((n, s) => n + s.setsDone, 0))} label="Sets" code={infoCode('history', scheme)} />
-          <StatTile icon="trending-up" value={formatWeight(last30.reduce((n, s) => n + s.volumeKg, 0) / 1000, unit).replace(` ${unit}`, 'k')} label={`${unit} lifted`} code={infoCode('swap', scheme)} />
+          <StatTile value={String(last30.length)} label="Workouts" />
+          <StatTile value={String(last30.reduce((n, s) => n + s.setsDone, 0))} label="Sets" />
+          <StatTile value={formatWeight(last30.reduce((n, s) => n + s.volumeKg, 0) / 1000, unit).replace(` ${unit}`, 'k')} label={`${unit} lifted`} />
         </Row>
       </View>
 
@@ -86,12 +84,11 @@ export default function ProgressScreen() {
       <Card>
         {lifts.length ? (
           lifts.map(({ exercise, state, trend }) => {
-            const mc = muscleCode(exercise.primaryMuscle, scheme);
             const ch = trend?.changeKg;
             return (
               <ListRow
                 key={exercise.id}
-                leading={<ExerciseThumb exerciseId={exercise.id} equipment={exercise.equipment} tint={{ bg: mc.tint, fg: mc.text }} />}
+                leading={<ExerciseThumb exerciseId={exercise.id} equipment={exercise.equipment} />}
                 title={exercise.name}
                 subtitle={`Est. 1RM ${state.e1rmKg ? formatWeight(state.e1rmKg, unit) : '–'} · working ${formatWeight(state.workingWeightKg, unit)}`}
                 right={
@@ -116,31 +113,19 @@ export default function ProgressScreen() {
           sessions.map((s) => {
             const d = parseIsoDate(s.date);
             const ms = (muscles.get(s.id) ?? []).slice(0, 4);
-            const top = ms[0] ? muscleCode(ms[0], scheme) : infoCode('history', scheme);
             return (
               <ListRow
                 key={s.id}
                 leading={
-                  // Date tile, coloured by the workout's main muscle
-                  <View style={{ width: 44, height: 44, borderRadius: hud ? 3 : 12, backgroundColor: top.tint, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ color: top.text, fontSize: 17, fontWeight: '800', lineHeight: 19 }}>{d.getDate()}</Text>
-                    <Text style={{ color: top.text, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' }}>{d.toLocaleDateString('en-AU', { month: 'short' })}</Text>
+                  // Date tile, like a calendar page: the day carries the weight, the month is quiet
+                  <View style={{ width: 44, height: 44, borderRadius: hud ? 3 : 12, backgroundColor: t.backgroundSelected, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: t.text, fontSize: 17, fontWeight: '700', lineHeight: 19 }}>{d.getDate()}</Text>
+                    <Text style={{ color: t.textSecondary, fontSize: 11, fontWeight: '600' }}>{d.toLocaleDateString('en-AU', { month: 'short' })}</Text>
                   </View>
                 }
                 title={s.name}
                 subtitle={`${daysAgo(s.date, today)} · ${s.setsDone} sets · ${formatWeight(s.volumeKg, unit)}${s.endedAt ? ` · ${Math.max(1, Math.round((s.endedAt - s.startedAt) / 60000))} min` : ''}`}
-                extra={
-                  ms.length ? (
-                    <Row gap={10} style={{ marginTop: 2 }}>
-                      {ms.map((m) => (
-                        <Row key={m} gap={4}>
-                          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: muscleCode(m, scheme).solid }} />
-                          <Text style={{ color: muscleCode(m, scheme).text, fontSize: 12, fontWeight: '600', textTransform: 'capitalize' }}>{m}</Text>
-                        </Row>
-                      ))}
-                    </Row>
-                  ) : null
-                }
+                extra={ms.length ? <Text style={{ color: t.text, fontSize: 13, textTransform: 'capitalize' }}>{ms.join(', ')}</Text> : null}
                 right={s.status === 'partial' ? <Tag label="Partial" tone="warning" /> : undefined}
                 onPress={() => router.push({ pathname: '/session/[id]', params: { id: s.id } })}
               />

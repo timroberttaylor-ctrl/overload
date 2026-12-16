@@ -6,7 +6,7 @@ import { MONO } from '@/components/level/system-panel';
 import { compareSet, setCompact } from '@/core/set-text';
 import { parseWeightInput, weightInputValue, type WeightUnit } from '@/core/units';
 import type { SetLog } from '@/db/repositories/sessions';
-import { effortBand, effortCode, infoCode, setCode, type SetKind } from '@/constants/colour-codes';
+import { effortBand, effortCode, setCode, type SetKind } from '@/constants/colour-codes';
 import { Icon } from '@/components/ui';
 import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
 import { useKeyboardAction } from '@/state/keyboard-action';
@@ -62,11 +62,14 @@ export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraf
   const values = (): SetValues => ({ weightKg: parseWeightInput(w, unit), reps: parseReps(r), rpe: parseRpe(rpe) });
   const save = () => onSaveDraft(values());
   const done = set.completed;
-  // Against last time: green when you beat it, orange when below. Shown once the set is logged,
-  // or as soon as you type numbers that differ from last time.
+  // Pre-filled numbers (from last time or the program) stay dim until you confirm or change
+  // them, so a suggestion is never mistaken for something you've done.
+  const [initial] = useState(() => ({ w, r }));
+  const confirmed = done || w !== initial.w || r !== initial.r;
+  // Against last time: only "better" gets colour (the accent); below is a quiet grey arrow.
   const cmp = previous ? compareSet({ weightKg: parseWeightInput(w, unit), reps: parseReps(r) }, previous, unit) : null;
-  const showCmp = !!cmp && (done ? true : cmp.dir !== 'same');
-  const cmpCode = showCmp && cmp && cmp.dir !== 'same' ? infoCode(cmp.dir, scheme) : null;
+  const cmpShown = cmp && cmp.dir !== 'same' && (done || confirmed) ? cmp : null;
+  const cmpColor = cmpShown?.dir === 'up' ? t.accent : t.textSecondary;
 
   const repsRef = useRef<TextInputInstance>(null);
   const rpeRef = useRef<TextInputInstance>(null);
@@ -89,13 +92,15 @@ export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraf
     clearAction(owner(f));
     save();
   };
-  const input = [styles.input, { color: done ? t.textSecondary : t.text, borderColor: highlighted && !done ? t.accent : 'transparent', backgroundColor: t.backgroundSelected }, hud && styles.hudBox];
+  const input = [styles.input, { color: confirmed ? t.text : t.textSecondary, borderColor: 'transparent', backgroundColor: done ? 'transparent' : t.backgroundSelected }, hud && styles.hudBox];
   // Set type: warm-up muted, working green, to-failure rose, a record gold.
   const kind: SetKind = set.setType === 'warmup' ? 'warmup' : pr && done ? 'pr' : set.toFailure ? 'failure' : 'working';
   // Level Up mode: working sets glow in the HUD blue instead of the usual green.
   const kc = hud && kind === 'working' ? { solid: t.accent, tint: t.accentDim, text: t.accent } : setCode(kind, scheme);
-  const chipBg = kind === 'warmup' ? t.backgroundSelected : done ? kc.solid : kc.tint;
-  const chipFg = kind === 'warmup' ? t.textSecondary : done ? t.accentText : kc.text;
+  // The set number stays quiet: the row tint and tick already say "done". Only records (gold)
+  // and to-failure sets (rose) get colour here.
+  const chipBg = kind === 'pr' ? kc.solid : kind === 'failure' ? kc.tint : 'transparent';
+  const chipFg = kind === 'pr' ? t.accentText : kind === 'failure' ? kc.text : done ? t.text : t.textSecondary;
   // Effort: the RPE box tints with how hard the set was.
   const band = effortBand(parseRpe(rpe));
   const ec = band ? effortCode(band, scheme) : null;
@@ -134,13 +139,13 @@ export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraf
           }}
           disabled={!previous || done}
           accessibilityRole="button"
-          accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}${showCmp && cmp ? `, this set ${cmp.text}` : ''}. Tap to use` : 'No previous set'}
-          style={[styles.prev, cmpCode && { backgroundColor: cmpCode.tint }, hud && styles.hudBox]}
+          accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}${cmpShown ? `, this set ${cmpShown.text}` : ''}. Tap to use` : 'No previous set'}
+          style={styles.prev}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
-            {cmpCode ? <Icon name={cmp!.dir === 'up' ? 'caret-up' : 'caret-down'} size={10} color={cmpCode.text} /> : null}
+            {cmpShown ? <Icon name={cmpShown.dir === 'up' ? 'caret-up' : 'caret-down'} size={9} color={cmpColor} /> : null}
             <Text
-              style={[styles.prevText, { color: cmpCode ? cmpCode.text : t.textSecondary }, hud && { fontFamily: MONO, fontSize: 12 }]}
+              style={[styles.prevText, { color: cmpShown ? cmpColor : t.textSecondary }, hud && { fontFamily: MONO, fontSize: 12 }]}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.7}
@@ -214,9 +219,9 @@ export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraf
           onPress={onDelete}
           accessibilityRole="button"
           accessibilityLabel={`Delete set ${label}`}
-          style={[styles.tick, { backgroundColor: infoCode('delete', scheme).tint, borderColor: infoCode('delete', scheme).solid }, hud && styles.hudBox]}
+          style={[styles.tick, { borderColor: 'transparent' }]}
         >
-          <Icon name="trash-outline" size={19} color={infoCode('delete', scheme).text} />
+          <Icon name="remove-circle" size={24} color={t.danger} />
         </Pressable>
       ) : onToggle ? (
         <Pressable
@@ -225,7 +230,8 @@ export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraf
           accessibilityLabel={done ? `Undo ${label}` : `Log ${label}`}
           style={[
             styles.tick,
-            { backgroundColor: done ? t.accent : 'transparent', borderColor: done ? t.accent : t.border },
+            // The next set's tick is outlined in the accent: the one thing to do next.
+            { backgroundColor: done ? t.accent : 'transparent', borderColor: done || highlighted ? t.accent : t.border, borderWidth: highlighted && !done ? 2 : 1.5 },
             hud && styles.hudBox,
             hud && done && { shadowColor: t.accent, shadowOpacity: 0.8, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
           ]}
@@ -243,10 +249,10 @@ const styles = StyleSheet.create({
   label: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
   cell: { flex: 1.4 },
   cellSmall: { flex: 1 },
-  input: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 8, fontSize: 17, fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'] },
+  input: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 8, fontSize: 18, fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'] },
   hudBox: { borderRadius: 3 },
   hudChip: { borderRadius: 2 },
-  prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 42, borderRadius: 10, paddingHorizontal: 2 },
+  prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   prevText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  tick: { width: 44, height: 42, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  tick: { width: 44, height: 44, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,8 +1,8 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { infoCode, type InfoKind } from '@/constants/colour-codes';
-import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
+import type { InfoKind } from '@/constants/colour-codes';
+import { useHud, useTheme } from '@/hooks/use-theme';
 
 import { HudCorners, MONO } from './level/system-panel';
 import { Icon, Small, type IconName } from './ui';
@@ -14,7 +14,7 @@ export type SheetAction = {
   destructive?: boolean;
   /** Greyed out and not tappable (e.g. "Move up" on the first exercise) */
   disabled?: boolean;
-  /** Colour of the icon tile, so actions are told apart at a glance (destructive is always rose) */
+  /** Kept for callers; tiles are neutral so only destructive actions carry colour */
   tone?: InfoKind;
 };
 
@@ -24,7 +24,6 @@ export type SheetAction = {
  */
 export function ActionSheet({ visible, title, subtitle, actions, onClose }: { visible: boolean; title?: string; subtitle?: string; actions: SheetAction[]; onClose: () => void }) {
   const t = useTheme();
-  const scheme = useSchemeName();
   const bottom = useSafeAreaInsets().bottom;
   // Level Up mode: a system window (square frame, glowing corner brackets, monospaced header).
   const hud = useHud();
@@ -56,7 +55,8 @@ export function ActionSheet({ visible, title, subtitle, actions, onClose }: { vi
               style={({ pressed }) => [styles.item, { opacity: a.disabled ? 0.45 : 1, backgroundColor: pressed ? t.backgroundSelected : 'transparent' }]}
             >
               {(() => {
-                const c = a.destructive ? infoCode('delete', scheme) : a.tone ? infoCode(a.tone, scheme) : { tint: t.accentDim, text: t.accent };
+                // One colour job only: red means delete. Everything else is calm and neutral.
+                const c = a.destructive ? { tint: t.danger + '1F', text: t.danger } : { tint: t.backgroundSelected, text: t.text };
                 return (
                   <View style={[styles.tile, { backgroundColor: c.tint }, hud && { borderRadius: 3 }]}>
                     <Icon name={a.icon} size={19} color={c.text} />

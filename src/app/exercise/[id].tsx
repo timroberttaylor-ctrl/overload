@@ -142,7 +142,7 @@ export default function ExerciseScreen() {
           {alts.map((a) => (
             <ListRow
               key={a.id}
-              leading={<ExerciseThumb exerciseId={a.id} equipment={a.equipment} muscle={a.primaryMuscle} />}
+              leading={<ExerciseThumb exerciseId={a.id} equipment={a.equipment} />}
               title={a.name}
               subtitle={`${a.primaryMuscle} · ${a.equipment}`}
               onPress={() =>

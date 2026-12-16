@@ -18,12 +18,12 @@ import { KeepScreenOn } from '@/components/keep-awake';
 import { PrToast, type PrToastData } from '@/components/pr-toast';
 import { SwapSheet } from '@/components/swap-sheet';
 import { TempoChip } from '@/components/tempo-chip';
-import { Body, Button, Card, Eyebrow, H2, Icon, ProgressBar, Row, Small, type IconName } from '@/components/ui';
+import { Button, Card, Eyebrow, H2, Icon, ProgressBar, Row, Small } from '@/components/ui';
 import { isoDate } from '@/core/dates';
 import { describeLoading, loadBar } from '@/core/plates';
 import { describePR } from '@/core/records';
 import { nextSet, restKindAfter, withLogged } from '@/core/session-flow';
-import { daysAgo, setCompact, setsText, volumeChange } from '@/core/set-text';
+import { daysAgo, setsText, volumeChange } from '@/core/set-text';
 import { formatWeight, kgToDisplay } from '@/core/units';
 import { getDb } from '@/db/client';
 import { getSettings } from '@/db/repositories/settings';
@@ -56,8 +56,7 @@ import {
 } from '@/db/repositories/sessions';
 import { useDbQuery } from '@/hooks/use-db-query';
 import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
-import { groupName, infoCode, muscleCode, seriesCode, seriesLabels, type Code } from '@/constants/colour-codes';
-import { EquipmentIcon } from '@/components/exercise-thumb';
+import { groupName, seriesCode, seriesLabels } from '@/constants/colour-codes';
 import { MONO } from '@/components/level/system-panel';
 
 function Elapsed({ since }: { since: number }) {
@@ -103,8 +102,6 @@ export default function SessionScreen() {
   const t = useTheme();
   const scheme = useSchemeName();
   const hud = useHud();
-  /** Corner radius for boxes inside cards: square-ish in the Level Up HUD */
-  const boxRadius = hud ? 4 : 10;
   const [data, refresh] = useDbQuery((db) => {
     const settings = getSettings(db);
     return {
@@ -455,16 +452,13 @@ export default function SessionScreen() {
           const prevSets = g.lastTime?.sets ?? null;
           let workingIdx = 0;
           const isEditing = editing.has(key);
-          const mc = muscleCode(g.exercise.primaryMuscle, scheme);
-          const hc = infoCode('history', scheme);
-          const del = infoCode('delete', scheme);
-          // Today's working volume against last time, once something is logged
+          // Today's working volume against the same number of sets last time
           const doneSets = g.sets.filter((x) => x.completed && x.setType !== 'warmup' && x.weightKg != null && x.reps != null);
           const volToday = doneSets.reduce((n, x) => n + x.weightKg! * x.reps!, 0);
-          // Like for like: today's logged sets against the same number of sets last time
           const volLast = g.lastTime ? g.lastTime.sets.slice(0, doneSets.length).reduce((n, x) => n + x.weightKg * x.reps, 0) : 0;
           const volCmp = doneSets.length ? volumeChange(volToday, volLast) : null;
-          const lastBest = g.lastTime?.sets.length ? g.lastTime.sets.reduce((a, b) => (b.weightKg > a.weightKg || (b.weightKg === a.weightKg && b.reps > a.reps) ? b : a)) : null;
+          // The engine's advice; the generic "filled in from last time" line is left out (the Prev column says it)
+          const advice = live && !isEditing && g.note && !g.note.startsWith('Filled in from last time') ? g.note : null;
           return (
             <View key={key} onLayout={(e: LayoutChangeEvent) => cardY.current.set(key, e.nativeEvent.layout.y)} style={{ gap: 6 }}>
               {firstOfGroup && sc ? (
@@ -473,80 +467,36 @@ export default function SessionScreen() {
                   <Small style={{ color: sc.text, fontWeight: '600' }}>{`${groupName(groupSize)} ${g.series} · ${groupSize} exercises back to back`}</Small>
                 </Row>
               ) : null}
-              <Card
-                style={{
-                  borderLeftWidth: 4,
-                  borderLeftColor: sc ? sc.solid : mc.solid,
-                  ...(isEditing ? { borderColor: del.solid, borderWidth: 1.5, borderLeftWidth: 4, borderLeftColor: del.solid } : null),
-                }}
-              >
-                <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                  <Row gap={10} style={{ flex: 1, flexWrap: 'nowrap' }}>
-                    <ExerciseDemo exerciseId={g.exercise.id} equipment={g.exercise.equipment} size="sm" tint={{ bg: mc.tint, fg: mc.text }} onPress={() => router.push({ pathname: '/exercise/[id]', params: { id: g.exercise.id } })} />
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Row gap={6} style={{ flexWrap: 'nowrap' }}>
-                        {g.series ? (
-                          <View
-                            style={{
-                              minWidth: 22,
-                              height: 22,
-                              borderRadius: 6,
-                              backgroundColor: sc?.tint ?? t.accentDim,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              paddingHorizontal: 4,
-                            }}
-                          >
-                            <Text style={{ color: sc?.text ?? t.accent, fontWeight: '700', fontSize: 12 }}>{seriesLabel}</Text>
-                          </View>
-                        ) : null}
-                        <H2 style={{ flex: 1 }}>{g.exercise.name}</H2>
-                      </Row>
-                      <Row gap={6}>
-                        <View style={[styles.chip, { backgroundColor: mc.tint }, hud && { borderRadius: 3 }]}>
-                          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: mc.solid }} />
-                          <Text style={[styles.chipText, { color: mc.text }]}>{g.exercise.primaryMuscle}</Text>
-                        </View>
-                        <View style={[styles.chip, { backgroundColor: t.backgroundSelected }, hud && { borderRadius: 3 }]}>
-                          <EquipmentIcon equipment={g.exercise.equipment} size={13} color={t.textSecondary} />
-                          <Text style={[styles.chipText, { color: t.textSecondary }]}>{g.exercise.equipment}</Text>
-                        </View>
-                        <TempoChip tempo={g.tempo} />
-                      </Row>
-                    </View>
-                  </Row>
-                  {isEditing ? (
-                    <Pressable onPress={() => toggleEditing(key)} accessibilityRole="button" accessibilityLabel="Done editing" hitSlop={8} style={[styles.doneBtn, { backgroundColor: t.accent }, hud && { borderRadius: 3 }]}>
-                      <Text style={{ color: t.accentText, fontWeight: '800', fontSize: 14 }}>Done</Text>
-                    </Pressable>
-                  ) : (
-                    <Row gap={2} style={{ flexWrap: 'nowrap' }}>
-                      {live ? <HeaderButton icon="swap-horizontal" label={`Swap ${g.exercise.name}`} color={infoCode('swap', scheme)} onPress={() => setSwapFor(g)} /> : null}
-                      <HeaderButton icon="pencil" label={`Edit or delete ${g.exercise.name} sets`} color={del} onPress={() => toggleEditing(key)} />
-                      <HeaderButton icon="ellipsis-horizontal-circle" label={`${g.exercise.name} options`} color={{ tint: t.backgroundSelected, text: t.textSecondary }} onPress={() => exerciseMenu(g)} />
+              <Card style={{ gap: 14, ...(sc ? { borderLeftWidth: 3, borderLeftColor: sc.solid } : null) }}>
+                {/* Header: what it is, then two plain actions */}
+                <Row gap={12} style={{ flexWrap: 'nowrap', alignItems: 'center' }}>
+                  <ExerciseDemo exerciseId={g.exercise.id} equipment={g.exercise.equipment} size="sm" onPress={() => router.push({ pathname: '/exercise/[id]', params: { id: g.exercise.id } })} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Row gap={6} style={{ flexWrap: 'nowrap' }}>
+                      {g.series ? <Text style={{ color: sc?.text ?? t.accent, fontWeight: '800', fontSize: 13 }}>{seriesLabel}</Text> : null}
+                      <Text style={[styles.name, { color: t.text }, hud && styles.hudName]} numberOfLines={2}>
+                        {g.exercise.name}
+                      </Text>
                     </Row>
-                  )}
-                </Row>
-                {isEditing ? (
-                  <View style={[styles.editBar, { backgroundColor: del.tint, borderColor: del.solid + '66' }, hud && { borderRadius: 3 }]}>
-                    <Icon name="trash-outline" size={16} color={del.text} />
-                    <Small style={{ flex: 1, color: del.text, fontWeight: '600' }}>Tap a bin to delete a set. You can undo.</Small>
-                    <Pressable onPress={() => removeExercise(g)} accessibilityRole="button" hitSlop={6} style={[styles.removeBtn, { backgroundColor: del.solid }, hud && { borderRadius: 3 }]}>
-                      <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Remove exercise</Text>
-                    </Pressable>
+                    <Row gap={8}>
+                      <Text style={[styles.meta, { color: t.textSecondary }]}>{`${cap(g.exercise.primaryMuscle)} · ${cap(g.exercise.equipment)}`}</Text>
+                      <TempoChip tempo={g.tempo} />
+                    </Row>
                   </View>
-                ) : null}
-                {g.note && live && !isEditing ? (
-                  <Row gap={6} style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-                    <Icon name="trending-up" size={16} color={t.accent} />
-                    <Body muted style={{ flex: 1, fontSize: 13 }}>
-                      {g.note}
-                    </Body>
-                  </Row>
-                ) : null}
-                {g.lastNotes.length ? (
-                  <View style={{ gap: 2, padding: 8, borderRadius: 8, backgroundColor: t.warning + '1A' }}>
-                    <Small style={{ color: t.warning, fontWeight: '700' }}>Your note from {g.lastNotes[0].date}</Small>
+                  <Pressable onPress={() => toggleEditing(key)} accessibilityRole="button" accessibilityLabel={isEditing ? 'Done editing' : `Edit or delete ${g.exercise.name} sets`} hitSlop={8} style={styles.textBtn}>
+                    <Text style={{ color: t.accent, fontWeight: isEditing ? '800' : '600', fontSize: 15 }}>{isEditing ? 'Done' : 'Edit'}</Text>
+                  </Pressable>
+                  {!isEditing ? (
+                    <Pressable onPress={() => exerciseMenu(g)} accessibilityRole="button" accessibilityLabel={`${g.exercise.name} options`} hitSlop={8} style={styles.iconBtn}>
+                      <Icon name="ellipsis-horizontal-circle" size={24} color={t.textSecondary} />
+                    </Pressable>
+                  ) : null}
+                </Row>
+
+                {advice ? <Small>{advice}</Small> : null}
+                {g.lastNotes.length && !isEditing ? (
+                  <View style={{ gap: 2, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: t.warning }}>
+                    <Small style={{ fontWeight: '600' }}>Your note, {g.lastNotes[0].date}</Small>
                     {g.lastNotes.map((n, i) => (
                       <Small key={i} style={{ color: t.text }}>
                         {n.note}
@@ -555,133 +505,109 @@ export default function SessionScreen() {
                   </View>
                 ) : null}
 
-                {/* Last time, tappable for the sessions before it */}
-                {g.lastTime ? (
+                {/* Last time: reference only, quiet; tap for the sessions before it */}
+                {g.lastTime && !isEditing ? (
                   <Pressable
                     onPress={() => toggleHistory(key)}
                     accessibilityRole="button"
                     accessibilityState={{ expanded: historyOpen }}
                     accessibilityLabel={`Last time ${daysAgo(g.lastTime.date, today)}: ${setsText(g.lastTime.sets, unit)}. ${historyOpen ? 'Hide' : 'Show'} earlier lifts`}
-                    style={{ padding: 10, borderRadius: boxRadius, backgroundColor: hc.tint, gap: 6, borderWidth: 1, borderColor: hc.solid + '40' }}
+                    style={{ gap: 6 }}
                   >
-                    <Row gap={10} style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                      <View style={[styles.tile, { backgroundColor: hc.solid + '33' }, hud && { borderRadius: 3 }]}>
-                        <Icon name="time-outline" size={17} color={hc.text} />
+                    <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }} gap={8}>
+                      <View style={{ flex: 1, gap: 1 }}>
+                        <Text style={[styles.meta, { color: t.textSecondary }]}>{`Last time · ${daysAgo(g.lastTime.date, today)}`}</Text>
+                        <Text style={[styles.lastValue, { color: t.text }]}>{setsText(g.lastTime.sets, unit)}</Text>
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <Small style={{ fontWeight: '700', color: hc.text }}>{`Last time · ${daysAgo(g.lastTime.date, today)}`}</Small>
-                        <Body style={{ fontWeight: '700', fontVariant: ['tabular-nums'] }}>{setsText(g.lastTime.sets, unit)}</Body>
-                      </View>
-                      {lastBest && g.lastTime.sets.some((x) => x.weightKg !== lastBest.weightKg || x.reps !== lastBest.reps) ? (
-                        <View style={[styles.chip, { backgroundColor: infoCode('best', scheme).tint }, hud && { borderRadius: 3 }]}>
-                          <Icon name="trophy" size={11} color={infoCode('best', scheme).text} />
-                          <Text style={[styles.chipText, { color: infoCode('best', scheme).text, textTransform: 'none' }]}>{setCompact(lastBest, unit)}</Text>
-                        </View>
-                      ) : null}
-                      <Icon name={historyOpen ? 'chevron-up' : 'chevron-down'} size={16} color={hc.text} />
+                      <Icon name={historyOpen ? 'chevron-up' : 'chevron-down'} size={16} color={t.textSecondary} />
                     </Row>
                     {historyOpen ? (
-                      <View style={{ gap: 4, borderTopWidth: 1, borderTopColor: hc.solid + '40', paddingTop: 6 }}>
-                        {past.length ? <Small style={{ fontWeight: '700' }}>Before that</Small> : null}
+                      <View style={{ gap: 5 }}>
                         {past.map((p) => (
-                          <Row key={p.sessionId} style={{ justifyContent: 'space-between', flexWrap: 'nowrap', alignItems: 'flex-start' }} gap={8}>
-                            <Small style={{ width: 84 }}>{daysAgo(p.date, today)}</Small>
-                            <Small style={{ flex: 1, color: t.text, fontVariant: ['tabular-nums'] }}>{setsText(p.sets, unit)}</Small>
+                          <Row key={p.sessionId} style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }} gap={8}>
+                            <Text style={[styles.meta, { color: t.textSecondary, width: 86 }]}>{daysAgo(p.date, today)}</Text>
+                            <Text style={[styles.meta, { color: t.text, flex: 1, fontVariant: ['tabular-nums'] }]}>{setsText(p.sets, unit)}</Text>
                           </Row>
                         ))}
-                        <Pressable onPress={() => setHistoryFor(g)} accessibilityRole="button" hitSlop={6} style={{ paddingTop: 2 }}>
-                          <Small style={{ color: hc.text, fontWeight: '700' }}>Full history and bests ›</Small>
+                        <Pressable onPress={() => setHistoryFor(g)} accessibilityRole="button" hitSlop={6}>
+                          <Text style={{ color: t.accent, fontWeight: '600', fontSize: 14 }}>All history and bests</Text>
                         </Pressable>
                       </View>
                     ) : null}
                   </Pressable>
                 ) : null}
 
-                {live && g.exercise.equipment === 'barbell'
+                {live && !isEditing && g.exercise.equipment === 'barbell'
                   ? (() => {
                       const next = g.sets.find((x) => !x.completed && x.setType !== 'warmup' && x.weightKg != null) ?? [...g.sets].reverse().find((x) => x.weightKg != null);
                       const l = next?.weightKg != null ? loadBar(kgToDisplay(next.weightKg, unit), unit, unit === 'kg' ? settings.plateIncrementKg : 5) : null;
-                      return l ? (
-                        <Row gap={6} style={{ flexWrap: 'nowrap' }}>
-                          <Icon name="barbell-outline" size={15} color={t.accent} />
-                          <Small style={{ flex: 1 }}>{describeLoading(l, unit)}</Small>
-                        </Row>
-                      ) : null;
+                      return l ? <Text style={[styles.meta, { color: t.textSecondary }]}>{`Plates: ${describeLoading(l, unit)}`}</Text> : null;
                     })()
                   : null}
-                <Row style={{ paddingHorizontal: 4 }}>
-                  <Eyebrow style={{ width: 28, textAlign: 'center', fontSize: 10 }}>Set</Eyebrow>
-                  {prevSets ? <Eyebrow style={{ flex: 1.1, textAlign: 'center', fontSize: 10 }}>Prev</Eyebrow> : null}
-                  <Eyebrow style={{ flex: 1.4, textAlign: 'center', fontSize: 10 }}>{unit}</Eyebrow>
-                  <Eyebrow style={{ flex: 1, textAlign: 'center', fontSize: 10 }}>{g.exercise.pattern === 'carry' ? 'Metres' : 'Reps'}</Eyebrow>
-                  <Eyebrow style={{ flex: 1, textAlign: 'center', fontSize: 10 }}>RPE</Eyebrow>
-                  <Eyebrow style={{ width: 44, textAlign: 'center', fontSize: 10 }}>{live ? 'Log' : 'Done'}</Eyebrow>
-                </Row>
-                {g.sets.map((s, i) => {
-                  const prev = prevSets && s.setType !== 'warmup' ? (prevSets[workingIdx++] ?? null) : prevSets ? null : undefined;
-                  return (
-                    <SetRow
-                      key={`${s.id}:${s.weightKg ?? '-'}:${s.reps ?? '-'}`}
-                      set={s}
-                      label={labels[i]}
-                      unit={unit}
-                      mode={live ? 'player' : 'review'}
-                      highlighted={live && s.id === nextSetId}
-                      pr={prSets.has(s.id)}
-                      previous={prev === undefined ? undefined : prev ? { weightKg: prev.weightKg, reps: prev.reps } : null}
-                      onSaveDraft={(v) => saveDraft(s, v)}
-                      onToggle={(v) => toggle(g, s, v)}
-                      onChipPress={() => setMenu(g, s, labels[i])}
-                      onLongPress={() => setMenu(g, s, labels[i])}
-                      editing={isEditing}
-                      onDelete={() => deleteSet(s, labels[i])}
-                    />
-                  );
-                })}
+
+                <View style={{ gap: 2 }}>
+                  <Row style={{ paddingHorizontal: 4 }}>
+                    <Text style={[styles.col, { width: 28, color: t.textSecondary }]}>Set</Text>
+                    {prevSets ? <Text style={[styles.col, { flex: 1.1, color: t.textSecondary }]}>Last</Text> : null}
+                    <Text style={[styles.col, { flex: 1.4, color: t.textSecondary }]}>{unit}</Text>
+                    <Text style={[styles.col, { flex: 1, color: t.textSecondary }]}>{g.exercise.pattern === 'carry' ? 'm' : 'Reps'}</Text>
+                    <Text style={[styles.col, { flex: 1, color: t.textSecondary }]}>RPE</Text>
+                    <View style={{ width: 44 }} />
+                  </Row>
+                  {g.sets.map((s, i) => {
+                    const prev = prevSets && s.setType !== 'warmup' ? (prevSets[workingIdx++] ?? null) : prevSets ? null : undefined;
+                    return (
+                      <SetRow
+                        key={`${s.id}:${s.weightKg ?? '-'}:${s.reps ?? '-'}`}
+                        set={s}
+                        label={labels[i]}
+                        unit={unit}
+                        mode={live ? 'player' : 'review'}
+                        highlighted={live && !isEditing && s.id === nextSetId}
+                        pr={prSets.has(s.id)}
+                        previous={prev === undefined ? undefined : prev ? { weightKg: prev.weightKg, reps: prev.reps } : null}
+                        onSaveDraft={(v) => saveDraft(s, v)}
+                        onToggle={(v) => toggle(g, s, v)}
+                        onChipPress={() => setMenu(g, s, labels[i])}
+                        onLongPress={() => setMenu(g, s, labels[i])}
+                        editing={isEditing}
+                        onDelete={() => deleteSet(s, labels[i])}
+                      />
+                    );
+                  })}
+                </View>
+
                 {g.sets
                   .map((s, i) => ({ s, label: labels[i] }))
                   .filter(({ s }) => s.note)
                   .map(({ s, label }) => (
                     <Pressable key={`note:${s.id}`} onPress={() => setNoteFor({ kind: 'set', set: s, title: `${g.exercise.name} · set ${label}` })} accessibilityRole="button">
-                      <Row gap={6} style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-                        <Icon name="chatbox-ellipses-outline" size={15} color={t.warning} />
-                        <Small style={{ flex: 1, color: t.text }}>
-                          Set {label}: {s.note}
-                        </Small>
-                      </Row>
+                      <Text style={[styles.meta, { color: t.text }]}>
+                        <Text style={{ color: t.textSecondary }}>{`Set ${label} note  `}</Text>
+                        {s.note}
+                      </Text>
                     </Pressable>
                   ))}
-                {volCmp || doneSets.length ? (
-                  <Row gap={8} style={{ paddingHorizontal: 2 }}>
-                    <Small>
-                      {`Volume ${Math.round(kgToDisplay(volToday, unit)).toLocaleString()} ${unit}`}
-                    </Small>
-                    {volCmp ? (
-                      <View style={[styles.chip, { backgroundColor: infoCode(volCmp.dir, scheme).tint }, hud && { borderRadius: 3 }]}>
-                        {volCmp.dir !== 'same' ? <Icon name={volCmp.dir === 'up' ? 'caret-up' : 'caret-down'} size={10} color={infoCode(volCmp.dir, scheme).text} /> : null}
-                        <Text style={[styles.chipText, { color: infoCode(volCmp.dir, scheme).text, textTransform: 'none' }]}>{volCmp.dir === 'same' ? volCmp.text : `${volCmp.text} vs last time`}</Text>
-                      </View>
+
+                {isEditing ? (
+                  <Pressable onPress={() => removeExercise(g)} accessibilityRole="button" style={styles.footerBtn}>
+                    <Icon name="trash-outline" size={18} color={t.danger} />
+                    <Text style={{ color: t.danger, fontWeight: '600', fontSize: 15 }}>Remove exercise</Text>
+                  </Pressable>
+                ) : (
+                  <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                    <Pressable onPress={() => guard('Add set', () => addSet(getDb(), session.id, g.exerciseOrder))} accessibilityRole="button" accessibilityLabel={`Add a set to ${g.exercise.name}`} style={styles.footerBtn}>
+                      <Icon name="add-circle" size={20} color={t.accent} />
+                      <Text style={[{ color: t.accent, fontWeight: '600', fontSize: 15 }, hud && { fontFamily: MONO, letterSpacing: 1 }]}>{hud ? 'ADD SET' : 'Add set'}</Text>
+                    </Pressable>
+                    {doneSets.length ? (
+                      <Text style={[styles.meta, { color: t.textSecondary }]}>
+                        {`${Math.round(kgToDisplay(volToday, unit)).toLocaleString()} ${unit}`}
+                        {volCmp && volCmp.dir !== 'same' ? <Text style={{ color: volCmp.dir === 'up' ? t.accent : t.textSecondary, fontWeight: '700' }}>{`  ${volCmp.dir === 'up' ? '▲' : '▼'} ${volCmp.text.replace(/^[+−]/, '')}`}</Text> : null}
+                      </Text>
                     ) : null}
                   </Row>
-                ) : null}
-                <Pressable
-                  onPress={() => guard('Add set', () => addSet(getDb(), session.id, g.exerciseOrder))}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Add a set to ${g.exercise.name}`}
-                  style={({ pressed }) => ({
-                    minHeight: 44,
-                    borderRadius: boxRadius,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: pressed ? t.border : t.backgroundSelected,
-                    ...(hud ? { borderWidth: 1, borderStyle: 'dashed' as const, borderColor: t.accent + '66' } : null),
-                  })}
-                >
-                  <Row gap={6}>
-                    <Icon name="add" size={18} color={t.accent} />
-                    <Small style={hud ? { color: t.accent, fontWeight: '700', fontFamily: MONO, fontSize: 13, letterSpacing: 1.5 } : { color: t.accent, fontWeight: '700', fontSize: 15 }}>{hud ? 'ADD SET' : 'Add set'}</Small>
-                  </Row>
-                </Pressable>
+                )}
               </Card>
             </View>
           );
@@ -700,7 +626,7 @@ export default function SessionScreen() {
           </Row>
         </Card>
         {live ? <Button title="Finish workout" icon="flag" onPress={finish} /> : null}
-        <Small>Tap a set number to mark a warm-up, add a note or delete it. Tap a Prev number to copy last time. Everything saves on the phone as you go.</Small>
+        <Small>Tap a set number for warm-up, note or delete. Tap a Last value to copy it. Everything saves as you go.</Small>
       </ScrollView>
 
       {live && settings.keepScreenOn ? <KeepScreenOn /> : null}
@@ -785,22 +711,15 @@ export default function SessionScreen() {
   );
 }
 
-/** Round tinted icon button in an exercise card header (swap, edit, more). */
-function HeaderButton({ icon, label, color, onPress }: { icon: IconName; label: string; color: Pick<Code, 'tint' | 'text'>; onPress: () => void }) {
-  const hud = useHud();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={({ pressed }) => [styles.headerBtn, { backgroundColor: color.tint, opacity: pressed ? 0.6 : 1 }, hud && { borderRadius: 3 }]}>
-      <Icon name={icon} size={18} color={color.text} />
-    </Pressable>
-  );
-}
+const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
 
 const styles = StyleSheet.create({
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 999 },
-  chipText: { fontSize: 12, fontWeight: '700', textTransform: 'capitalize' },
-  tile: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  headerBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  doneBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
-  editBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 8, paddingLeft: 10, borderRadius: 10, borderWidth: 1 },
-  removeBtn: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 },
+  name: { flex: 1, fontSize: 17, fontWeight: '700', letterSpacing: -0.2 },
+  hudName: { fontFamily: MONO, fontSize: 15, letterSpacing: 1, textTransform: 'uppercase' },
+  meta: { fontSize: 13, lineHeight: 18 },
+  lastValue: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  col: { fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  textBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  iconBtn: { minHeight: 44, minWidth: 36, alignItems: 'center', justifyContent: 'center' },
+  footerBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
 });
