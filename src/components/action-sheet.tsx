@@ -1,0 +1,70 @@
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useTheme } from '@/hooks/use-theme';
+
+import { Icon, Small, type IconName } from './ui';
+
+export type SheetAction = {
+  label: string;
+  icon: IconName;
+  onPress: () => void;
+  destructive?: boolean;
+  /** Greyed out and not tappable (e.g. "Move up" on the first exercise) */
+  disabled?: boolean;
+};
+
+/**
+ * Bottom action sheet with icons. Used instead of Alert menus: Android's Alert shows at most
+ * three buttons, and a list with icons is quicker to scan mid-set.
+ */
+export function ActionSheet({ visible, title, subtitle, actions, onClose }: { visible: boolean; title?: string; subtitle?: string; actions: SheetAction[]; onClose: () => void }) {
+  const t = useTheme();
+  const bottom = useSafeAreaInsets().bottom;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close menu" />
+      <View style={[styles.sheet, { backgroundColor: t.backgroundElement, paddingBottom: 12 + bottom }]}>
+        <View style={[styles.grabber, { backgroundColor: t.border }]} />
+        {title ? (
+          <View style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+            <Text style={{ color: t.text, fontWeight: '700', fontSize: 16 }} numberOfLines={1}>
+              {title}
+            </Text>
+            {subtitle ? <Small>{subtitle}</Small> : null}
+          </View>
+        ) : null}
+        {actions.map((a) => {
+          const color = a.disabled ? t.textSecondary : a.destructive ? t.danger : t.text;
+          return (
+            <Pressable
+              key={a.label}
+              disabled={a.disabled}
+              onPress={() => {
+                onClose();
+                a.onPress();
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!a.disabled }}
+              style={({ pressed }) => [styles.item, { opacity: a.disabled ? 0.45 : 1, backgroundColor: pressed ? t.backgroundSelected : 'transparent' }]}
+            >
+              <Icon name={a.icon} size={22} color={a.destructive && !a.disabled ? t.danger : t.accent} />
+              <Text style={{ color, fontSize: 16, fontWeight: '600' }}>{a.label}</Text>
+            </Pressable>
+          );
+        })}
+        <Pressable onPress={onClose} accessibilityRole="button" style={({ pressed }) => [styles.cancel, { backgroundColor: pressed ? t.border : t.backgroundSelected }]}>
+          <Text style={{ color: t.text, fontSize: 16, fontWeight: '700' }}>Cancel</Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: '#0009' },
+  sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 8 },
+  grabber: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, minHeight: 52 },
+  cancel: { marginHorizontal: 16, marginTop: 8, borderRadius: 12, minHeight: 50, alignItems: 'center', justifyContent: 'center' },
+});

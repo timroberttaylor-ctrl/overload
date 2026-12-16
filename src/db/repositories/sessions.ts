@@ -47,11 +47,11 @@ export function exerciseResults(db: DB, exerciseId: string, opts: { programExerc
     .orderBy(desc(sessions.startedAt), asc(setLogs.setIndex))
     .all();
 
-  const bySession = new Map<string, { date: string; startedAt: number; planned: number; sets: SessionResult['sets'] }>();
+  const bySession = new Map<string, { id: string; date: string; startedAt: number; planned: number; sets: SessionResult['sets'] }>();
   for (const { s, l } of rows) {
     // Deload sessions are deliberately light; progression continues from the work before them.
     if (!opts.includeDeload && isDeloadSession(s)) continue;
-    const entry = bySession.get(s.id) ?? { date: s.date, startedAt: s.startedAt, planned: 0, sets: [] };
+    const entry = bySession.get(s.id) ?? { id: s.id, date: s.date, startedAt: s.startedAt, planned: 0, sets: [] };
     entry.planned++;
     if (l.completed && l.weightKg != null && l.reps != null) entry.sets.push({ weightKg: l.weightKg, reps: l.reps, rpe: l.rpe, target: l.toFailure ? null : l.targetReps });
     bySession.set(s.id, entry);
@@ -59,7 +59,7 @@ export function exerciseResults(db: DB, exerciseId: string, opts: { programExerc
   const list = [...bySession.values()]
     .filter((e) => e.sets.length > 0)
     .sort((a, b) => a.startedAt - b.startedAt)
-    .map((e) => ({ date: e.date, plannedSets: e.planned, sets: e.sets }));
+    .map((e) => ({ date: e.date, plannedSets: e.planned, sets: e.sets, sessionId: e.id }));
   const limit = opts.limit ?? HISTORY_SESSIONS;
   return list.slice(-limit);
 }
@@ -408,7 +408,9 @@ export function logSet(db: DB, setId: string, v: { weightKg: number; reps: numbe
         .run();
     }
   });
-  return db.select().from(setLogs).where(eq(setLogs.id, setId)).get()!;
+  const logged = db.select().from(setLogs).where(eq(setLogs.id, setId)).get()!;
+  recountSession(db, logged.sessionId);
+  return logged;
 }
 
 /** Edit values without changing whether the set is done (also used to correct past sessions). */
@@ -450,8 +452,9 @@ export function updateSet(db: DB, setId: string, v: { weightKg?: number | null; 
 }
 
 export function unlogSet(db: DB, setId: string): void {
-  assertEditable(db, setId);
+  const row = assertEditable(db, setId);
   db.update(setLogs).set({ completed: false, loggedAt: null, updatedAt: Date.now() }).where(eq(setLogs.id, setId)).run();
+  recountSession(db, row.sessionId);
 }
 
 /** Adds one more working set to an exercise, copying the last set's values. */
@@ -464,6 +467,9 @@ export function addSet(db: DB, sessionId: string, exerciseOrder: number): SetLog
     .all();
   const last = sets[sets.length - 1];
   if (!last) throw new Error('Exercise not found in this session');
+  const session = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  // Adding to a finished workout (fixing the log): the new set counts straight away.
+  const done = !!session && session.status !== 'in_progress' && last.weightKg != null && last.reps != null;
   const id = uuid();
   db.insert(setLogs)
     .values({
@@ -480,16 +486,21 @@ export function addSet(db: DB, sessionId: string, exerciseOrder: number): SetLog
       targetRpe: last.targetRpe,
       weightKg: last.weightKg,
       reps: last.reps,
+      rpe: done ? last.rpe : null,
       restS: last.restS,
+      completed: done,
+      loggedAt: done ? Date.now() : null,
     })
     .run();
+  if (done) recountSession(db, sessionId);
   return db.select().from(setLogs).where(eq(setLogs.id, id)).get()!;
 }
 
 export function removeSet(db: DB, setId: string): void {
-  assertEditable(db, setId);
+  const row = assertEditable(db, setId);
   const t = Date.now();
   db.update(setLogs).set({ deletedAt: t, updatedAt: t }).where(eq(setLogs.id, setId)).run();
+  recountSession(db, row.sessionId);
 }
 
 /**
@@ -543,7 +554,14 @@ export function swapInSession(db: DB, args: { sessionId: string; exerciseOrder: 
         const base = Math.max(...sets.map((s) => s.setIndex)) + 1;
         const rows = buildSetRows(tx as unknown as DB, args.sessionId, resolved, args.today, getSettings(tx as unknown as DB)).map((r, i) => ({ ...r, setIndex: base + i }));
         if (rows.length) tx.insert(setLogs).values(rows).run();
+        return;
       }
+    }
+    // An exercise added by hand (no program slot): fresh sets for the new one, from its last time.
+    if (open.length) {
+      const base = Math.max(...sets.map((s) => s.setIndex)) + 1;
+      const rows = logBookRows(tx as unknown as DB, { sessionId: args.sessionId, exerciseId: args.toExerciseId, order: args.exerciseOrder, firstIndex: base, done: false });
+      tx.insert(setLogs).values(rows).run();
     }
   });
 }
@@ -580,6 +598,7 @@ export function datedSets(db: DB, exerciseId: string, filter: { onlySession?: st
     .from(setLogs)
     .innerJoin(sessions, eq(setLogs.sessionId, sessions.id))
     .where(and(...conds))
+    .orderBy(desc(sessions.startedAt), asc(setLogs.exerciseOrder), asc(setLogs.setIndex))
     .all()
     .filter(({ l }) => l.weightKg != null && l.reps != null)
     .map(({ l, s }) => ({ weightKg: l.weightKg!, reps: l.reps!, rpe: l.rpe, date: s.date, sessionId: s.id }));
@@ -898,4 +917,185 @@ export function exerciseHistory(db: DB, exerciseId: string, opts: { programExerc
     heaviest: progress.heaviest,
     repRecords: progress.repRecords,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Log-book workouts: start empty, add whatever exercise the gym has free
+// ---------------------------------------------------------------------------
+
+/** Sets a new exercise gets when it has never been logged. */
+const NEW_EXERCISE_SETS = 3;
+/** At most this many sets are copied from last time. */
+const MAX_COPIED_SETS = 10;
+
+/**
+ * Start a workout with no program: exercises are added as you go. Works for today or,
+ * as a past workout, for any of the last days (placed at midday on that date).
+ */
+export function startQuickSession(db: DB, args: { date: string; now?: number; backfill?: boolean; today?: string; name?: string }): Session {
+  if (getInProgressSession(db)) throw new Error('A workout is already in progress. Resume or discard it first.');
+  if (args.backfill && args.today && args.date > args.today) throw new Error("A past workout can't be dated in the future");
+  const id = uuid();
+  const now = args.backfill ? backfillTime(args.date) : (args.now ?? Date.now());
+  db.insert(sessions)
+    .values({ id, isBackfill: !!args.backfill, date: args.date, name: args.name?.trim() || 'Workout', startedAt: now, status: 'in_progress' })
+    .run();
+  return db.select().from(sessions).where(eq(sessions.id, id)).get()!;
+}
+
+export function renameSession(db: DB, sessionId: string, name: string): void {
+  const n = name.trim();
+  if (!n) throw new Error('Give the workout a name');
+  if (n.length > 60) throw new Error('Keep the name under 60 characters');
+  db.update(sessions).set({ name: n, updatedAt: Date.now() }).where(eq(sessions.id, sessionId)).run();
+}
+
+export type LastDone = { date: string; sets: { weightKg: number; reps: number; rpe: number | null }[]; restS: number | null };
+
+/**
+ * The most recent finished session of every exercise you've logged, keyed by exercise id,
+ * for the exercise picker ("Last: 12 Dec · 80 kg × 8, 8, 7"). One query, newest first.
+ */
+export function lastDoneByExercise(db: DB, opts: { excludeSessionId?: string } = {}): Map<string, LastDone> {
+  const conds = [eq(setLogs.completed, true), isNull(setLogs.deletedAt), ne(setLogs.setType, 'warmup'), inArray(sessions.status, [...DONE_STATUSES]), isNull(sessions.deletedAt)];
+  if (opts.excludeSessionId) conds.push(ne(setLogs.sessionId, opts.excludeSessionId));
+  const rows = db
+    .select({ l: setLogs, s: sessions })
+    .from(setLogs)
+    .innerJoin(sessions, eq(setLogs.sessionId, sessions.id))
+    .where(and(...conds))
+    .orderBy(desc(sessions.startedAt), asc(setLogs.exerciseOrder), asc(setLogs.setIndex))
+    .all();
+  const out = new Map<string, LastDone & { sessionId: string }>();
+  for (const { l, s } of rows) {
+    if (l.weightKg == null || l.reps == null) continue;
+    let e = out.get(l.exerciseId);
+    if (!e) {
+      e = { sessionId: s.id, date: s.date, sets: [], restS: l.restS };
+      out.set(l.exerciseId, e);
+    }
+    if (e.sessionId !== s.id) continue; // only the latest session of each exercise
+    e.sets.push({ weightKg: l.weightKg, reps: l.reps, rpe: l.rpe });
+  }
+  return out;
+}
+
+function lastTimeNote(last: LastDone | undefined, ex: ExerciseRow): string {
+  if (!last) return ex.pattern === 'carry' ? 'First time: log metres in the reps box.' : 'First time on this one: pick a weight you can do for about 8–12 good reps.';
+  return 'Filled in from last time. To progress, add a rep to any set, or a little weight once every set hits its reps.';
+}
+
+/**
+ * Add an exercise to a workout (log-book style). Its sets are pre-filled from the last time
+ * you did it (same number of sets, same weights and reps), so matching it is one tap per
+ * set and beating it is one edit. Never done before: three empty sets.
+ * Returns the new exercise's position in the workout.
+ */
+export function addExerciseToSession(db: DB, sessionId: string, exerciseId: string): number {
+  const session = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  if (!session || session.deletedAt || session.status === 'discarded') throw new Error('Workout not found');
+  const existing = db.select({ order: setLogs.exerciseOrder }).from(setLogs).where(eq(setLogs.sessionId, sessionId)).all();
+  const order = existing.length ? Math.max(...existing.map((r) => r.order)) + 1 : 0;
+  // A finished workout being corrected gets sets that count straight away.
+  const done = session.status !== 'in_progress';
+  const rows = logBookRows(db, { sessionId, exerciseId, order, firstIndex: 0, done });
+  db.insert(setLogs).values(rows).run();
+  if (done) recountSession(db, sessionId);
+  return order;
+}
+
+/** Sets for an exercise added by hand: copied from last time, or three empty ones. */
+function logBookRows(db: DB, a: { sessionId: string; exerciseId: string; order: number; firstIndex: number; done: boolean }): (typeof setLogs.$inferInsert)[] {
+  const ex = db.select().from(exercises).where(eq(exercises.id, a.exerciseId)).get();
+  if (!ex || ex.deletedAt) throw new Error('Exercise not found');
+  const last = lastDoneByExercise(db, { excludeSessionId: a.sessionId }).get(a.exerciseId);
+  const restS = last?.restS ?? (ex.isCompound ? 150 : 90);
+  const now = Date.now();
+  const template = last ? last.sets.slice(0, MAX_COPIED_SETS) : Array.from({ length: NEW_EXERCISE_SETS }, () => null);
+  return template.map((s, i) => ({
+    id: uuid(),
+    sessionId: a.sessionId,
+    exerciseId: a.exerciseId,
+    exerciseOrder: a.order,
+    setIndex: a.firstIndex + i,
+    setType: 'working' as const,
+    targetWeightKg: s?.weightKg ?? null,
+    targetReps: s?.reps ?? null,
+    weightKg: s?.weightKg ?? null,
+    reps: s?.reps ?? null,
+    restS,
+    targetNote: i === 0 && !a.done ? lastTimeNote(last, ex) : null,
+    completed: a.done && s != null,
+    loggedAt: a.done && s != null ? now : null,
+  }));
+}
+
+/** Soft-deletes every set of one exercise in the workout; returns their ids for Undo. */
+export function removeExerciseFromSession(db: DB, sessionId: string, exerciseOrder: number): string[] {
+  const rows = db
+    .select({ id: setLogs.id })
+    .from(setLogs)
+    .where(and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseOrder, exerciseOrder), isNull(setLogs.deletedAt)))
+    .all();
+  if (!rows.length) throw new Error('Exercise not found in this workout');
+  const ids = rows.map((r) => r.id);
+  const t = Date.now();
+  db.update(setLogs).set({ deletedAt: t, updatedAt: t }).where(inArray(setLogs.id, ids)).run();
+  recountSession(db, sessionId);
+  return ids;
+}
+
+/** Undo for a removed set or exercise. */
+export function restoreSets(db: DB, setIds: string[]): void {
+  if (!setIds.length) return;
+  const rows = db.select().from(setLogs).where(inArray(setLogs.id, setIds)).all();
+  db.update(setLogs).set({ deletedAt: null, updatedAt: Date.now() }).where(inArray(setLogs.id, setIds)).run();
+  for (const sid of new Set(rows.map((r) => r.sessionId))) recountSession(db, sid);
+}
+
+/** Move an exercise up or down the workout (its whole superset block moves with plain neighbours). */
+export function moveExercise(db: DB, sessionId: string, exerciseOrder: number, dir: -1 | 1): void {
+  const orders = [
+    ...new Set(
+      db
+        .select({ o: setLogs.exerciseOrder })
+        .from(setLogs)
+        .where(and(eq(setLogs.sessionId, sessionId), isNull(setLogs.deletedAt)))
+        .all()
+        .map((r) => r.o),
+    ),
+  ].sort((a, b) => a - b);
+  const i = orders.indexOf(exerciseOrder);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= orders.length) return;
+  const other = orders[j];
+  const t = Date.now();
+  db.transaction((tx) => {
+    // Park, swap, restore: positions are plain integers, so go through a free one.
+    const park = -1_000_000 - exerciseOrder;
+    const where = (o: number) => and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseOrder, o), isNull(setLogs.deletedAt));
+    tx.update(setLogs).set({ exerciseOrder: park, updatedAt: t }).where(where(exerciseOrder)).run();
+    tx.update(setLogs).set({ exerciseOrder, updatedAt: t }).where(where(other)).run();
+    tx.update(setLogs).set({ exerciseOrder: other, updatedAt: t }).where(where(park)).run();
+  });
+}
+
+/** Warm-up or working set (warm-ups don't count towards records or progress). */
+export function setSetType(db: DB, setId: string, type: 'warmup' | 'working'): void {
+  assertEditable(db, setId);
+  db.update(setLogs).set({ setType: type, updatedAt: Date.now() }).where(eq(setLogs.id, setId)).run();
+}
+
+/**
+ * Keeps a finished workout's status honest after it's edited: "completed" when every
+ * working set is logged, otherwise "partial". Workouts still in progress are left alone.
+ */
+export function recountSession(db: DB, sessionId: string): void {
+  const s = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  if (!s || (s.status !== 'completed' && s.status !== 'partial')) return;
+  const detail = getSessionDetail(db, sessionId);
+  if (!detail) return;
+  const { planned, done } = sessionCounts(detail);
+  const status = done >= planned && planned > 0 ? 'completed' : 'partial';
+  if (status !== s.status) db.update(sessions).set({ status, updatedAt: Date.now() }).where(eq(sessions.id, sessionId)).run();
 }

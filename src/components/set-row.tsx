@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { KEYBOARD_DONE_ID } from '@/components/keyboard-done';
+import { setCompact } from '@/core/set-text';
 import { parseWeightInput, weightInputValue, type WeightUnit } from '@/core/units';
 import type { SetLog } from '@/db/repositories/sessions';
 import { effortBand, effortCode, setCode, type SetKind } from '@/constants/colour-codes';
@@ -15,8 +16,15 @@ type Props = {
   set: SetLog;
   label: string;
   unit: WeightUnit;
-  /** Player: show the log tick. Review: edits only. */
+  /** Player: logging live. Review: correcting a finished workout (no timers or toasts). */
   mode: 'player' | 'review';
+  /**
+   * The matching set from last time, for the Previous column (undefined hides the column,
+   * null shows "–"). Tapping it copies those numbers into this set.
+   */
+  previous?: { weightKg: number; reps: number } | null;
+  /** Tap on the set number: the set menu (type, note, delete) */
+  onChipPress?: () => void;
   highlighted?: boolean;
   /** This set beat a record when it was logged */
   pr?: boolean;
@@ -40,7 +48,7 @@ type Field = 'weight' | 'reps' | 'rpe';
  * Keyboard flow: Enter (Android) or the bar above the number pad (iOS) moves
  * weight → reps → RPE, and Enter on RPE logs the set, same as tapping the tick.
  */
-export function SetRow({ set, label, unit, mode, highlighted, pr, onSaveDraft, onToggle, onLongPress }: Props) {
+export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSaveDraft, onToggle, onLongPress, onChipPress }: Props) {
   const t = useTheme();
   const scheme = useSchemeName();
   const [w, setW] = useState(weightInputValue(set.weightKg, unit));
@@ -55,7 +63,7 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, onSaveDraft, o
   const setAction = useKeyboardAction((k) => k.setAction);
   const clearAction = useKeyboardAction((k) => k.clearAction);
   const owner = (f: Field) => `${set.id}:${f}`;
-  const canLog = mode === 'player' && !done && !!onToggle;
+  const canLog = !done && !!onToggle;
   const logWith = (v: SetValues) => {
     clearAction(owner('rpe'));
     onToggle?.(v);
@@ -84,7 +92,15 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, onSaveDraft, o
 
   return (
     <Pressable onLongPress={onLongPress} style={[styles.row, done && { backgroundColor: t.accentDim }]}>
-      <View style={[styles.labelChip, { backgroundColor: chipBg }]}>
+      <Pressable
+        onPress={onChipPress}
+        disabled={!onChipPress}
+        accessibilityRole="button"
+        accessibilityLabel={`Set ${label} options`}
+        accessibilityHint="Change set type, add a note or delete the set"
+        hitSlop={6}
+        style={[styles.labelChip, { backgroundColor: chipBg }]}
+      >
         {kind === 'pr' ? (
           <Ionicons name="trophy" size={15} color={chipFg} accessibilityLabel="New record" />
         ) : (
@@ -92,7 +108,27 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, onSaveDraft, o
             {kind === 'failure' ? 'F' : label}
           </Text>
         )}
-      </View>
+      </Pressable>
+      {previous !== undefined ? (
+        <Pressable
+          onPress={() => {
+            if (!previous) return;
+            const nw = weightInputValue(previous.weightKg, unit);
+            const nr = String(previous.reps);
+            setW(nw);
+            setR(nr);
+            onSaveDraft({ weightKg: parseWeightInput(nw, unit), reps: previous.reps, rpe: parseRpe(rpe) });
+          }}
+          disabled={!previous || done}
+          accessibilityRole="button"
+          accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}. Tap to use` : 'No previous set'}
+          style={styles.prev}
+        >
+          <Text style={[styles.prevText, { color: t.textSecondary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+            {previous ? setCompact(previous, unit) : '–'}
+          </Text>
+        </Pressable>
+      ) : null}
       <View style={styles.cell}>
         <TextInput
           value={w}
@@ -152,7 +188,7 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, onSaveDraft, o
           accessibilityLabel={`${label} RPE`}
         />
       </View>
-      {mode === 'player' ? (
+      {onToggle ? (
         <Pressable
           onPress={() => onToggle?.(values())}
           accessibilityRole="button"
@@ -173,5 +209,7 @@ const styles = StyleSheet.create({
   cell: { flex: 1.4 },
   cellSmall: { flex: 1 },
   input: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 8, fontSize: 17, fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'] },
+  prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 42 },
+  prevText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   tick: { width: 44, height: 42, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

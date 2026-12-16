@@ -14,7 +14,7 @@ export type RuleKind = 'linear' | 'double' | 'rpe' | 'none';
 export type LoggedSet = { weightKg: number; reps: number; rpe?: number | null; target?: number | null };
 
 /** One past session of this exercise: completed working sets only, oldest → newest in the history array. */
-export type SessionResult = { date: string; sets: LoggedSet[]; plannedSets: number };
+export type SessionResult = { date: string; sets: LoggedSet[]; plannedSets: number; /** Set by the repository; engine logic ignores it */ sessionId?: string };
 
 export type Prescription = {
   rule: RuleKind;

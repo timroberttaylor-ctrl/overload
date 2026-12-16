@@ -13,7 +13,17 @@ export function NoteSheet({
   initial,
   onSave,
   onClose,
+  placeholder = 'e.g. left shoulder felt off on the last rep',
+  maxLength = 280,
+  hint = 'Notes show next time you do this exercise and in your week review.',
+  saveLabel = 'Save note',
+  multiline = true,
 }: {
+  placeholder?: string;
+  maxLength?: number;
+  hint?: string;
+  saveLabel?: string;
+  multiline?: boolean;
   visible: boolean;
   title: string;
   subtitle?: string;
@@ -33,17 +43,19 @@ export function NoteSheet({
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder="e.g. left shoulder felt off on the last rep"
+            placeholder={placeholder}
             placeholderTextColor={t.textSecondary}
-            multiline
+            multiline={multiline}
             autoFocus
-            maxLength={280}
-            style={{ minHeight: 90, color: t.text, backgroundColor: t.backgroundSelected, borderRadius: 10, padding: 12, textAlignVertical: 'top', fontSize: 15 }}
+            maxLength={maxLength}
+            returnKeyType={multiline ? 'default' : 'done'}
+            onSubmitEditing={multiline ? undefined : () => onSave(text.trim() || null)}
+            style={{ minHeight: multiline ? 90 : 0, color: t.text, backgroundColor: t.backgroundSelected, borderRadius: 10, padding: 12, textAlignVertical: 'top', fontSize: 15 }}
           />
-          <Small>{text.length}/280 · Notes show next time you do this exercise and in your week review.</Small>
+          <Small>{`${text.length}/${maxLength}${hint ? ` · ${hint}` : ''}`}</Small>
           <Row>
-            <Button title="Save note" icon="checkmark" onPress={() => onSave(text.trim() || null)} style={{ flex: 1 }} />
-            {initial ? <Button title="Delete" variant="ghost" onPress={() => onSave(null)} /> : null}
+             <Button title={saveLabel} icon="checkmark" onPress={() => onSave(text.trim() || null)} style={{ flex: 1 }} />
+            {initial && multiline ? <Button title="Delete" variant="ghost" onPress={() => onSave(null)} /> : null}
             <Button title="Cancel" variant="secondary" onPress={onClose} />
           </Row>
         </View>

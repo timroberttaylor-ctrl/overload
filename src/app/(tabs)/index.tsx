@@ -23,7 +23,7 @@ import { questReward, type LevelProfile } from '@/core/leveling';
 import { getLevelProfile } from '@/db/repositories/leveling';
 import type { DB } from '@/db/types';
 import { getTemplateDetail } from '@/db/repositories/programs';
-import { completeRestDay, discardSession, getInProgressSession, programWeek, sessionForProgramDay, startProgramSession } from '@/db/repositories/sessions';
+import { completeRestDay, discardSession, getInProgressSession, programWeek, sessionForProgramDay, startProgramSession, startQuickSession } from '@/db/repositories/sessions';
 import { getSettings } from '@/db/repositories/settings';
 import { useDbQuery } from '@/hooks/use-db-query';
 import { PHASE_LABEL, phaseCode, planCode, type PhaseKind } from '@/constants/colour-codes';
@@ -346,14 +346,23 @@ export default function TrainScreen() {
           </Body>
           <Button title="See results and what's next" icon="arrow-forward" onPress={() => router.push({ pathname: '/program/complete', params: { id: finished.enrolment.id } })} />
         </Card>
-      ) : (
-        <Card raised style={{ padding: 20 }}>
-          <Icon name="layers" size={28} color={t.accent} />
-          <Display>Pick a program</Display>
-          <Body muted>Choose a plan and every session comes with targets that move up as you get stronger.</Body>
-          <Button title="Browse programs" onPress={() => router.push('/programs')} />
+      ) : null}
+
+      {/* Log-book workout: no program needed, add exercises as you go */}
+      {!inProgress ? <QuickLogCard hero={!enrolment && !finished} today={today} onError={(e) => fail('Start workout', e)} /> : null}
+
+      {!enrolment && !finished ? (
+        <Card style={{ padding: 16 }} onPress={() => router.push('/programs')}>
+          <Row gap={10} style={{ flexWrap: 'nowrap' }}>
+            <Icon name="layers" size={24} color={t.accent} />
+            <View style={{ flex: 1 }}>
+              <H2>Or follow a program</H2>
+              <Small>Every session comes with targets that move up as you get stronger.</Small>
+            </View>
+            <Icon name="chevron-forward" size={18} color={t.textSecondary} />
+          </Row>
         </Card>
-      )}
+      ) : null}
 
       <RecoveryCard days={health} today={today} />
 
@@ -393,6 +402,57 @@ export default function TrainScreen() {
         </Row>
       </Card>
     </Screen>
+  );
+}
+
+/**
+ * Start an empty workout (log-book style): pick exercises as you go, each pre-filled from the
+ * last time you did it. `hero` makes it the main card when there's no program.
+ */
+function QuickLogCard({ hero, today, onError }: { hero: boolean; today: string; onError: (e: unknown) => void }) {
+  const t = useTheme();
+  const [pastOpen, setPastOpen] = useState(false);
+  const go = (pastDate?: string) => {
+    try {
+      const s = startQuickSession(getDb(), { date: pastDate ?? today, backfill: !!pastDate, today });
+      setPastOpen(false);
+      router.push({ pathname: '/session/[id]', params: { id: s.id } });
+    } catch (e) {
+      onError(e);
+    }
+  };
+  return (
+    <Card raised={hero} style={hero ? { padding: 20, gap: 12 } : undefined}>
+      <Row gap={10} style={{ flexWrap: 'nowrap' }}>
+        <Icon name="create-outline" size={hero ? 28 : 22} color={t.accent} />
+        <View style={{ flex: 1 }}>
+          {hero ? <Display>Log a workout</Display> : <H2>Quick log</H2>}
+          <Small>{hero ? 'Add exercises as you go, whatever equipment is free. Each one shows what you lifted last time.' : 'Training off-plan today? Start empty and add exercises as you go.'}</Small>
+        </View>
+      </Row>
+      {hero ? <Button title="Start empty workout" icon="add" onPress={() => go()} /> : null}
+      {!hero && !pastOpen ? (
+        <Row style={{ flexWrap: 'nowrap' }}>
+          <Button title="Start empty workout" icon="add" variant="secondary" onPress={() => go()} style={{ flex: 1 }} />
+          <Button title="Past day" icon="time-outline" variant="ghost" onPress={() => setPastOpen(true)} />
+        </Row>
+      ) : null}
+      {pastOpen ? (
+        <View style={{ gap: 8 }}>
+          <Small>Which day was it?</Small>
+          <Row gap={8}>
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => {
+              const d = addDays(today, -n);
+              const label = n === 1 ? 'Yesterday' : new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric' });
+              return <Button key={d} compact variant="secondary" title={label} onPress={() => go(d)} />;
+            })}
+            <Button compact variant="ghost" title="Cancel" onPress={() => setPastOpen(false)} />
+          </Row>
+        </View>
+      ) : hero ? (
+        <Button compact variant="ghost" icon="time-outline" title="Log a past workout" onPress={() => setPastOpen(true)} />
+      ) : null}
+    </Card>
   );
 }
 

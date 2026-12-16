@@ -3,7 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { Alert, Keyboard, Platform, Pressable, ScrollView, Text, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
 
+import { ActionSheet, type SheetAction } from '@/components/action-sheet';
 import { ExerciseDemo } from '@/components/exercise-demo';
+import { ExercisePicker } from '@/components/exercise-picker';
+import { UndoBar, type UndoData } from '@/components/undo-bar';
 import { RestTimer } from '@/components/rest-timer';
 import { SetRow, type SetValues } from '@/components/set-row';
 import { HistorySheet } from '@/components/history-sheet';
@@ -18,12 +21,20 @@ import { isoDate } from '@/core/dates';
 import { describeLoading, loadBar } from '@/core/plates';
 import { describePR } from '@/core/records';
 import { nextSet, restKindAfter, withLogged } from '@/core/session-flow';
+import { daysAgo, setsText } from '@/core/set-text';
 import { formatWeight, kgToDisplay } from '@/core/units';
 import { getDb } from '@/db/client';
 import { getSettings } from '@/db/repositories/settings';
 import {
+  addExerciseToSession,
   addSet,
   discardSession,
+  lastDoneByExercise,
+  moveExercise,
+  removeExerciseFromSession,
+  renameSession,
+  restoreSets,
+  setSetType,
   easeRemainingSets,
   exerciseHistory,
   headlinePR,
@@ -68,6 +79,9 @@ function Elapsed({ since }: { since: number }) {
 
 const cardKey = (g: ExerciseGroup) => `${g.exerciseOrder}:${g.exercise.id}`;
 
+/** Past sessions shown inside an exercise card before "Full history" */
+const INLINE_HISTORY = 3;
+
 /** "1–2 reps" for RPE 8.5, "2 reps" for RPE 8 */
 function rirText(rpe: number): string {
   const r = 10 - rpe;
@@ -99,6 +113,15 @@ export default function SessionScreen() {
   const [swapFor, setSwapFor] = useState<ExerciseGroup | null>(null);
   /** Which note is being written: a set (by id) or the whole workout */
   const [noteFor, setNoteFor] = useState<{ kind: 'set'; set: SetLog; title: string } | { kind: 'session' } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [sheet, setSheet] = useState<{ title: string; subtitle?: string; actions: SheetAction[] } | null>(null);
+  const [undo, setUndo] = useState<UndoData | null>(null);
+  const hideUndo = useCallback(() => setUndo(null), []);
+  /** Exercise cards with their past lifts expanded (opened automatically for a newly added exercise) */
+  const [openHistory, setOpenHistory] = useState<Set<string>>(() => new Set());
+  /** An empty workout opens the exercise picker straight away, once. */
+  const autoPicked = useRef(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const cardY = useRef(new Map<string, number>());
   /** Card to bring into view when the rest timer ends (auto-advance after rest) */
@@ -115,11 +138,20 @@ export default function SessionScreen() {
   }, [scrollToCard]);
   const onRestDone = endRest;
 
+  const emptyLive = !!data?.detail && data.detail.session.status === 'in_progress' && data.detail.groups.length === 0;
+  useEffect(() => {
+    if (emptyLive && !autoPicked.current) {
+      autoPicked.current = true;
+      setPicking(true);
+    }
+  }, [emptyLive]);
+
   if (!data?.detail) return null;
   const { detail, settings } = data;
   const { session, groups } = detail;
   const unit = settings.units;
   const live = session.status === 'in_progress';
+  const today = isoDate();
   const counts = sessionCounts(detail);
   const allSets = groups.flatMap((g) => g.sets);
   // Superset-aware: A1 → A2 → A1 → A2…, not every set of A1 first.
@@ -155,6 +187,8 @@ export default function SessionScreen() {
         reps: v.reps,
         rpe: v.rpe,
       });
+      // Correcting a finished workout: just save it, no rest timer or coaching.
+      if (!live) return;
       const fmt = (kg: number) => formatWeight(kg, unit);
       // Effort ran well over target: lighten the rest of this exercise so the sets stay at target RPE.
       const eased = easeRemainingSets(getDb(), set.id);
@@ -229,16 +263,90 @@ export default function SessionScreen() {
       },
     ]);
 
-  const setMenu = (set: SetLog, title: string) =>
-    Alert.alert('Set', undefined, [
-      { text: set.note ? 'Edit note' : 'Add note', onPress: () => setNoteFor({ kind: 'set', set, title }) },
-      {
-        text: 'Remove this set',
-        style: 'destructive',
-        onPress: () => guard('Remove set', () => removeSet(getDb(), set.id)),
-      },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  const showUndo = (message: string, ids: string[]) =>
+    setUndo((u) => ({
+      key: (u?.key ?? 0) + 1,
+      message,
+      undo: () => guard('Undo', () => restoreSets(getDb(), ids)),
+    }));
+
+  const setMenu = (g: ExerciseGroup, set: SetLog, label: string) => {
+    const title = `${g.exercise.name} · set ${label}`;
+    setSheet({
+      title,
+      subtitle: set.completed ? 'Logged' : 'Not logged yet',
+      actions: [
+        set.setType === 'warmup'
+          ? { label: 'Make it a working set', icon: 'barbell-outline', onPress: () => guard('Set type', () => setSetType(getDb(), set.id, 'working')) }
+          : { label: 'Mark as warm-up', icon: 'flame-outline', onPress: () => guard('Set type', () => setSetType(getDb(), set.id, 'warmup')) },
+        { label: set.note ? 'Edit note' : 'Add note', icon: 'create-outline', onPress: () => setNoteFor({ kind: 'set', set, title }) },
+        {
+          label: 'Delete set',
+          icon: 'trash-outline',
+          destructive: true,
+          onPress: () =>
+            guard('Delete set', () => {
+              removeSet(getDb(), set.id);
+              showUndo(`Set ${label} deleted`, [set.id]);
+            }),
+        },
+      ],
+    });
+  };
+
+  const orders = [...new Set(groups.map((g) => g.exerciseOrder))];
+  const exerciseMenu = (g: ExerciseGroup) => {
+    const pos = orders.indexOf(g.exerciseOrder);
+    const labels = setLabels(g.sets);
+    setSheet({
+      title: g.exercise.name,
+      subtitle: `${g.sets.filter((x) => x.setType !== 'warmup').length} sets`,
+      actions: [
+        ...(live ? [{ label: 'Swap for another exercise', icon: 'swap-horizontal' as const, onPress: () => setSwapFor(g) }] : []),
+        { label: 'Past lifts', icon: 'time-outline', onPress: () => setHistoryFor(g) },
+        { label: 'How to do it', icon: 'information-circle-outline', onPress: () => router.push({ pathname: '/exercise/[id]', params: { id: g.exercise.id } }) },
+        {
+          label: 'Note',
+          icon: 'create-outline',
+          onPress: () => {
+            const working = g.sets.filter((x) => x.setType !== 'warmup');
+            const target = [...working].reverse().find((x) => x.completed) ?? working[0] ?? g.sets[0];
+            setNoteFor({ kind: 'set', set: target, title: `${g.exercise.name} · set ${labels[g.sets.indexOf(target)]}` });
+          },
+        },
+        { label: 'Move up', icon: 'arrow-up', disabled: pos <= 0, onPress: () => guard('Move', () => moveExercise(getDb(), session.id, g.exerciseOrder, -1)) },
+        { label: 'Move down', icon: 'arrow-down', disabled: pos >= orders.length - 1, onPress: () => guard('Move', () => moveExercise(getDb(), session.id, g.exerciseOrder, 1)) },
+        {
+          label: 'Remove exercise',
+          icon: 'trash-outline',
+          destructive: true,
+          onPress: () =>
+            guard('Remove exercise', () => {
+              const ids = removeExerciseFromSession(getDb(), session.id, g.exerciseOrder);
+              showUndo(`${g.exercise.name} removed`, ids);
+            }),
+        },
+      ],
+    });
+  };
+
+  const addExercise = (exerciseId: string) => {
+    setPicking(false);
+    guard('Add exercise', () => {
+      const order = addExerciseToSession(getDb(), session.id, exerciseId);
+      // Show what you did last time, and bring the new card into view.
+      setOpenHistory((o) => new Set(o).add(`${order}:${exerciseId}`));
+      setTimeout(() => scrollToCard(`${order}:${exerciseId}`), 350);
+    });
+  };
+
+  const toggleHistory = (key: string) =>
+    setOpenHistory((o) => {
+      const n = new Set(o);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
 
   return (
     <View style={{ flex: 1, backgroundColor: t.background }}>
@@ -250,7 +358,7 @@ export default function SessionScreen() {
       />
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: 140 }}
+        contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: 160 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         automaticallyAdjustKeyboardInsets
@@ -260,23 +368,42 @@ export default function SessionScreen() {
             <Eyebrow color={live ? t.accent : t.textSecondary}>
               {live ? (session.isBackfill ? `Logging a past workout · ${session.date}` : 'In progress') : `${session.status} · ${session.date}${session.isBackfill ? ' · logged later' : ''}`}
             </Eyebrow>
-            {live ? (
-              <Pressable onPress={discard} accessibilityRole="button" hitSlop={8}>
-                <Small style={{ color: t.danger, fontWeight: '700' }}>Discard</Small>
+            <Row gap={16}>
+              <Pressable onPress={() => setRenaming(true)} accessibilityRole="button" accessibilityLabel="Rename workout" hitSlop={8}>
+                <Small style={{ color: t.accent, fontWeight: '700' }}>Rename</Small>
               </Pressable>
-            ) : null}
+              {live ? (
+                <Pressable onPress={discard} accessibilityRole="button" hitSlop={8}>
+                  <Small style={{ color: t.danger, fontWeight: '700' }}>Discard</Small>
+                </Pressable>
+              ) : null}
+            </Row>
           </Row>
-          <ProgressBar value={counts.planned ? counts.done / counts.planned : 0} />
-          <Small>
-            {counts.done} of {counts.planned} working sets
-          </Small>
+          {counts.planned ? (
+            <>
+              <ProgressBar value={counts.done / counts.planned} />
+              <Small>
+                {counts.done} of {counts.planned} working sets logged
+              </Small>
+            </>
+          ) : null}
           {live && rpeTargets.length ? (
             <Small>
               {`RPE ${rpeTargets.length === 1 ? rpeTargets[0] : 'targets'} ${rpeTargets.length === 1 ? `means about ${rirText(rpeTargets[0])} left in the tank. ` : 'show how hard each set should feel. '}`}
               Keep the weight while a set lands within 1 of target; if one goes higher, OVRLD lightens the rest of that exercise.
             </Small>
           ) : null}
+          {!live ? <Small>Fixing this workout: edit any number, tick or untick sets, add or delete sets and exercises. Changes save as you go.</Small> : null}
         </View>
+
+        {groups.length === 0 ? (
+          <Card raised style={{ padding: 20, gap: 10, alignItems: 'center' }}>
+            <Icon name="barbell-outline" size={30} color={t.accent} />
+            <H2>Add your first exercise</H2>
+            <Small style={{ textAlign: 'center' }}>Pick whatever&apos;s free. Each exercise fills in from the last time you did it, so you can see what to beat.</Small>
+            <Button title="Add exercise" icon="add" onPress={() => setPicking(true)} style={{ alignSelf: 'stretch' }} />
+          </Card>
+        ) : null}
 
         {groups.map((g, gi, all) => {
           const labels = setLabels(g.sets);
@@ -284,8 +411,15 @@ export default function SessionScreen() {
           const seriesLabel = seriesLabels(all.map((x) => x.series))[gi];
           const groupSize = g.series ? all.filter((x) => x.series === g.series).length : 1;
           const firstOfGroup = groupSize > 1 && all.findIndex((x) => x.series === g.series) === gi;
+          const key = cardKey(g);
+          const historyOpen = openHistory.has(key);
+          // Sessions before the one already shown as "Last time"
+          const past = historyOpen && g.lastTime ? exerciseHistory(getDb(), g.exercise.id, { excludeSessionId: session.id, limit: INLINE_HISTORY + 1 }).allTime.filter((p) => p.sessionId !== g.lastTime!.sessionId).slice(0, INLINE_HISTORY) : [];
+          // Previous column: last time's working sets, matched by working-set number.
+          const prevSets = g.lastTime?.sets ?? null;
+          let workingIdx = 0;
           return (
-            <View key={cardKey(g)} onLayout={(e: LayoutChangeEvent) => cardY.current.set(cardKey(g), e.nativeEvent.layout.y)} style={{ gap: 6 }}>
+            <View key={key} onLayout={(e: LayoutChangeEvent) => cardY.current.set(key, e.nativeEvent.layout.y)} style={{ gap: 6 }}>
               {firstOfGroup && sc ? (
                 <Row gap={6} style={{ paddingLeft: 4 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: sc.solid }} />
@@ -293,24 +427,9 @@ export default function SessionScreen() {
                 </Row>
               ) : null}
               <Card style={sc ? { borderLeftWidth: 4, borderLeftColor: sc.solid } : undefined}>
-                <Row
-                  style={{
-                    justifyContent: 'space-between',
-                    flexWrap: 'nowrap',
-                  }}
-                >
+                <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                   <Row gap={10} style={{ flex: 1, flexWrap: 'nowrap' }}>
-                    <ExerciseDemo
-                      exerciseId={g.exercise.id}
-                      equipment={g.exercise.equipment}
-                      size="sm"
-                      onPress={() =>
-                        router.push({
-                          pathname: '/exercise/[id]',
-                          params: { id: g.exercise.id },
-                        })
-                      }
-                    />
+                    <ExerciseDemo exerciseId={g.exercise.id} equipment={g.exercise.equipment} size="sm" onPress={() => router.push({ pathname: '/exercise/[id]', params: { id: g.exercise.id } })} />
                     <View style={{ flex: 1, gap: 4 }}>
                       <Row gap={6} style={{ flexWrap: 'nowrap' }}>
                         {g.series ? (
@@ -325,15 +444,7 @@ export default function SessionScreen() {
                               paddingHorizontal: 4,
                             }}
                           >
-                            <Text
-                              style={{
-                                color: sc?.text ?? t.accent,
-                                fontWeight: '700',
-                                fontSize: 12,
-                              }}
-                            >
-                              {seriesLabel}
-                            </Text>
+                            <Text style={{ color: sc?.text ?? t.accent, fontWeight: '700', fontSize: 12 }}>{seriesLabel}</Text>
                           </View>
                         ) : null}
                         <H2 style={{ flex: 1 }}>{g.exercise.name}</H2>
@@ -341,28 +452,14 @@ export default function SessionScreen() {
                       <TempoChip tempo={g.tempo} />
                     </View>
                   </Row>
-                  <Pressable
-                    onPress={() =>
-                      router.push({
-                        pathname: '/exercise/[id]',
-                        params: { id: g.exercise.id },
-                      })
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="Exercise info"
-                    hitSlop={6}
-                    style={{ padding: 4 }}
-                  >
-                    <Icon name="information-circle-outline" size={22} color={t.textSecondary} />
-                  </Pressable>
-                  <Pressable onPress={() => setHistoryFor(g)} accessibilityRole="button" accessibilityLabel="Exercise history" hitSlop={6} style={{ padding: 4 }}>
-                    <Icon name="time-outline" size={22} color={t.textSecondary} />
-                  </Pressable>
                   {live ? (
-                    <Pressable onPress={() => setSwapFor(g)} accessibilityRole="button" accessibilityLabel="Swap exercise" hitSlop={6} style={{ padding: 4 }}>
+                    <Pressable onPress={() => setSwapFor(g)} accessibilityRole="button" accessibilityLabel="Swap exercise" hitSlop={6} style={{ padding: 6 }}>
                       <Icon name="swap-horizontal" size={22} color={t.accent} />
                     </Pressable>
                   ) : null}
+                  <Pressable onPress={() => exerciseMenu(g)} accessibilityRole="button" accessibilityLabel={`${g.exercise.name} options`} hitSlop={6} style={{ padding: 6 }}>
+                    <Icon name="ellipsis-horizontal-circle" size={26} color={t.textSecondary} />
+                  </Pressable>
                 </Row>
                 {g.note && live ? (
                   <Row gap={6} style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
@@ -382,11 +479,40 @@ export default function SessionScreen() {
                     ))}
                   </View>
                 ) : null}
+
+                {/* Last time, tappable for the sessions before it */}
                 {g.lastTime ? (
-                  <Small>
-                    Last time ({g.lastTime.date}): {g.lastTime.sets.map((s) => `${formatWeight(s.weightKg, unit)} × ${s.reps}${s.rpe ? ` @${s.rpe}` : ''}`).join(', ')}
-                  </Small>
+                  <Pressable
+                    onPress={() => toggleHistory(key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: historyOpen }}
+                    accessibilityLabel={`Last time ${daysAgo(g.lastTime.date, today)}: ${setsText(g.lastTime.sets, unit)}. ${historyOpen ? 'Hide' : 'Show'} earlier lifts`}
+                    style={{ padding: 10, borderRadius: 10, backgroundColor: t.backgroundSelected, gap: 6 }}
+                  >
+                    <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                      <View style={{ flex: 1 }}>
+                        <Small style={{ fontWeight: '700' }}>{`Last time · ${daysAgo(g.lastTime.date, today)}`}</Small>
+                        <Body style={{ fontWeight: '700', fontVariant: ['tabular-nums'] }}>{setsText(g.lastTime.sets, unit)}</Body>
+                      </View>
+                      <Icon name={historyOpen ? 'chevron-up' : 'chevron-down'} size={18} color={t.textSecondary} />
+                    </Row>
+                    {historyOpen ? (
+                      <View style={{ gap: 4, borderTopWidth: 1, borderTopColor: t.border, paddingTop: 6 }}>
+                        {past.length ? <Small style={{ fontWeight: '700' }}>Before that</Small> : null}
+                        {past.map((p) => (
+                          <Row key={p.sessionId} style={{ justifyContent: 'space-between', flexWrap: 'nowrap', alignItems: 'flex-start' }} gap={8}>
+                            <Small style={{ width: 84 }}>{daysAgo(p.date, today)}</Small>
+                            <Small style={{ flex: 1, color: t.text, fontVariant: ['tabular-nums'] }}>{setsText(p.sets, unit)}</Small>
+                          </Row>
+                        ))}
+                        <Pressable onPress={() => setHistoryFor(g)} accessibilityRole="button" hitSlop={6} style={{ paddingTop: 2 }}>
+                          <Small style={{ color: t.accent, fontWeight: '700' }}>Full history and bests ›</Small>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </Pressable>
                 ) : null}
+
                 {live && g.exercise.equipment === 'barbell'
                   ? (() => {
                       const next = g.sets.find((x) => !x.completed && x.setType !== 'warmup' && x.weightKg != null) ?? [...g.sets].reverse().find((x) => x.weightKg != null);
@@ -401,25 +527,31 @@ export default function SessionScreen() {
                   : null}
                 <Row style={{ paddingHorizontal: 4 }}>
                   <Eyebrow style={{ width: 28, textAlign: 'center', fontSize: 10 }}>Set</Eyebrow>
+                  {prevSets ? <Eyebrow style={{ flex: 1.1, textAlign: 'center', fontSize: 10 }}>Prev</Eyebrow> : null}
                   <Eyebrow style={{ flex: 1.4, textAlign: 'center', fontSize: 10 }}>{unit}</Eyebrow>
                   <Eyebrow style={{ flex: 1, textAlign: 'center', fontSize: 10 }}>{g.exercise.pattern === 'carry' ? 'Metres' : 'Reps'}</Eyebrow>
                   <Eyebrow style={{ flex: 1, textAlign: 'center', fontSize: 10 }}>RPE</Eyebrow>
-                  {live ? <Eyebrow style={{ width: 44, textAlign: 'center', fontSize: 10 }}>Log</Eyebrow> : null}
+                  <Eyebrow style={{ width: 44, textAlign: 'center', fontSize: 10 }}>{live ? 'Log' : 'Done'}</Eyebrow>
                 </Row>
-                {g.sets.map((s, i) => (
-                  <SetRow
-                    key={`${s.id}:${s.weightKg ?? '-'}`}
-                    set={s}
-                    label={labels[i]}
-                    unit={unit}
-                    mode={live ? 'player' : 'review'}
-                    highlighted={s.id === nextSetId}
-                    pr={prSets.has(s.id)}
-                    onSaveDraft={(v) => saveDraft(s, v)}
-                    onToggle={(v) => toggle(g, s, v)}
-                    onLongPress={() => (live ? setMenu(s, `${g.exercise.name} · set ${labels[i]}`) : setNoteFor({ kind: 'set', set: s, title: `${g.exercise.name} · set ${labels[i]}` }))}
-                  />
-                ))}
+                {g.sets.map((s, i) => {
+                  const prev = prevSets && s.setType !== 'warmup' ? (prevSets[workingIdx++] ?? null) : prevSets ? null : undefined;
+                  return (
+                    <SetRow
+                      key={`${s.id}:${s.weightKg ?? '-'}:${s.reps ?? '-'}`}
+                      set={s}
+                      label={labels[i]}
+                      unit={unit}
+                      mode={live ? 'player' : 'review'}
+                      highlighted={live && s.id === nextSetId}
+                      pr={prSets.has(s.id)}
+                      previous={prev === undefined ? undefined : prev ? { weightKg: prev.weightKg, reps: prev.reps } : null}
+                      onSaveDraft={(v) => saveDraft(s, v)}
+                      onToggle={(v) => toggle(g, s, v)}
+                      onChipPress={() => setMenu(g, s, labels[i])}
+                      onLongPress={() => setMenu(g, s, labels[i])}
+                    />
+                  );
+                })}
                 {g.sets
                   .map((s, i) => ({ s, label: labels[i] }))
                   .filter(({ s }) => s.note)
@@ -433,36 +565,23 @@ export default function SessionScreen() {
                       </Row>
                     </Pressable>
                   ))}
-                <Row gap={18}>
-                  {live ? (
-                    <Pressable onPress={() => guard('Add set', () => addSet(getDb(), session.id, g.exerciseOrder))} accessibilityRole="button" style={{ paddingVertical: 6 }}>
-                      <Row gap={4}>
-                        <Icon name="add" size={16} color={t.accent} />
-                        <Small style={{ color: t.accent, fontWeight: '700' }}>Add set</Small>
-                      </Row>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => {
-                      // Note goes on the last set you logged for this exercise (or the first set if none yet).
-                      const working = g.sets.filter((x) => x.setType !== 'warmup');
-                      const target = [...working].reverse().find((x) => x.completed) ?? working[0] ?? g.sets[0];
-                      const idx = g.sets.indexOf(target);
-                      setNoteFor({ kind: 'set', set: target, title: `${g.exercise.name} · set ${labels[idx]}` });
-                    }}
-                    accessibilityRole="button"
-                    style={{ paddingVertical: 6 }}
-                  >
-                    <Row gap={4}>
-                      <Icon name="create-outline" size={15} color={t.accent} />
-                      <Small style={{ color: t.accent, fontWeight: '700' }}>Note</Small>
-                    </Row>
-                  </Pressable>
-                </Row>
+                <Pressable
+                  onPress={() => guard('Add set', () => addSet(getDb(), session.id, g.exerciseOrder))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add a set to ${g.exercise.name}`}
+                  style={({ pressed }) => ({ minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.border : t.backgroundSelected })}
+                >
+                  <Row gap={6}>
+                    <Icon name="add" size={18} color={t.accent} />
+                    <Small style={{ color: t.accent, fontWeight: '700', fontSize: 15 }}>Add set</Small>
+                  </Row>
+                </Pressable>
               </Card>
             </View>
           );
         })}
+
+        {groups.length ? <Button title="Add exercise" icon="add-circle-outline" variant="secondary" onPress={() => setPicking(true)} /> : null}
 
         <Card onPress={() => setNoteFor({ kind: 'session' })}>
           <Row gap={8} style={{ flexWrap: 'nowrap' }}>
@@ -474,8 +593,8 @@ export default function SessionScreen() {
             <Icon name="chevron-forward" size={18} color={t.textSecondary} />
           </Row>
         </Card>
-        {live ? <Button title="Finish workout" icon="flag" onPress={finish} /> : <Small>Edits to a finished workout are saved as you leave each field.</Small>}
-        {live ? <Small>Tip: long-press a set to add a note or remove it. Everything is saved on the phone as you go.</Small> : null}
+        {live ? <Button title="Finish workout" icon="flag" onPress={finish} /> : null}
+        <Small>Tap a set number to mark a warm-up, add a note or delete it. Tap a Prev number to copy last time. Everything saves on the phone as you go.</Small>
       </ScrollView>
 
       {live && settings.keepScreenOn ? <KeepScreenOn /> : null}
@@ -484,7 +603,20 @@ export default function SessionScreen() {
         <RestTimer key={rest.key} title={rest.title} endsAt={restEndsAt} sound={settings.restCountdownSound} onChange={(v) => (v == null ? endRest() : setRestEndsAt(v))} onDone={onRestDone} nextLabel={nextLabel} />
       ) : null}
 
+      <UndoBar data={undo} onHide={hideUndo} lift={live && restEndsAt ? 64 : 0} />
+
       <PrToast toast={toast} onHide={hideToast} />
+
+      <ActionSheet visible={!!sheet} title={sheet?.title} subtitle={sheet?.subtitle} actions={sheet?.actions ?? []} onClose={() => setSheet(null)} />
+
+      <ExercisePicker
+        visible={picking}
+        title="Add exercise"
+        unit={unit}
+        lastDone={picking ? lastDoneByExercise(getDb(), { excludeSessionId: session.id }) : undefined}
+        onClose={() => setPicking(false)}
+        onPick={(ex) => addExercise(ex.id)}
+      />
 
       <HistorySheet
         visible={!!historyFor}
@@ -504,6 +636,22 @@ export default function SessionScreen() {
           const n = noteFor;
           setNoteFor(null);
           if (n) guard('Note', () => (n.kind === 'set' ? setSetNote(getDb(), n.set.id, note) : setSessionNote(getDb(), session.id, note)));
+        }}
+      />
+
+      <NoteSheet
+        visible={renaming}
+        title="Workout name"
+        initial={session.name}
+        placeholder="e.g. Push day, Hotel gym"
+        maxLength={60}
+        hint=""
+        saveLabel="Save"
+        multiline={false}
+        onClose={() => setRenaming(false)}
+        onSave={(name) => {
+          setRenaming(false);
+          if (name) guard('Rename', () => renameSession(getDb(), session.id, name));
         }}
       />
 
