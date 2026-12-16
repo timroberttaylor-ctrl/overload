@@ -1099,3 +1099,31 @@ export function recountSession(db: DB, sessionId: string): void {
   const status = done >= planned && planned > 0 ? 'completed' : 'partial';
   if (status !== s.status) db.update(sessions).set({ status, updatedAt: Date.now() }).where(eq(sessions.id, sessionId)).run();
 }
+
+/** Main muscles trained in each workout (by logged working sets, most sets first), for the workout log. */
+export function sessionMuscles(db: DB, sessionIds: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (!sessionIds.length) return out;
+  const rows = db
+    .select({ sessionId: setLogs.sessionId, muscle: exercises.primaryMuscle })
+    .from(setLogs)
+    .innerJoin(exercises, eq(setLogs.exerciseId, exercises.id))
+    .where(and(inArray(setLogs.sessionId, sessionIds), eq(setLogs.completed, true), isNull(setLogs.deletedAt), ne(setLogs.setType, 'warmup')))
+    .all();
+  const counts = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    const m = counts.get(r.sessionId) ?? new Map<string, number>();
+    m.set(r.muscle, (m.get(r.muscle) ?? 0) + 1);
+    counts.set(r.sessionId, m);
+  }
+  for (const [id, m] of counts) out.set(id, [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k));
+  return out;
+}
+
+/** Latest estimated 1RM against the session before it, per exercise (for trend arrows). */
+export function e1rmTrend(db: DB, exerciseId: string): { latestKg: number; changeKg: number | null } | null {
+  const p = exerciseProgress(db, exerciseId);
+  if (!p.sessions.length) return null;
+  const [a, b] = p.sessions;
+  return { latestKg: a.e1rmKg, changeKg: b ? Math.round((a.e1rmKg - b.e1rmKg) * 100) / 100 : null };
+}

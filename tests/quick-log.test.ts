@@ -232,3 +232,24 @@ describe('history on the same day', () => {
     expect(g.lastTime?.sessionId).toBe(h.allTime[0].sessionId);
   });
 });
+
+describe('progress helpers', () => {
+  it('lists muscles per workout and the e1RM trend', async () => {
+    const { db } = await createTestDb();
+    const { sessionMuscles, e1rmTrend } = await import('@/db/repositories/sessions');
+    const ids: string[] = [];
+    for (const [i, w] of [80, 82.5].entries()) {
+      const s = startQuickSession(db, { date: `2026-12-1${i + 1}`, now: T0 + i * DAY });
+      ids.push(s.id);
+      addExerciseToSession(db, s.id, 'bench_press');
+      addExerciseToSession(db, s.id, 'lat_pulldown');
+      logGroup(db, s.id, 'bench_press', [[w, 5], [w, 5]], T0 + i * DAY);
+      logGroup(db, s.id, 'lat_pulldown', [[60, 10]], T0 + i * DAY);
+      finishSession(db, s.id, T0 + i * DAY + 1000);
+    }
+    expect(sessionMuscles(db, ids).get(ids[0])).toEqual(['chest', 'lats']);
+    const tr = e1rmTrend(db, 'bench_press')!;
+    expect(tr.changeKg).toBeGreaterThan(0);
+    expect(e1rmTrend(db, 'deadlift')).toBeNull();
+  });
+});

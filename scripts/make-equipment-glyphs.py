@@ -13,6 +13,11 @@ G={
 <rect x="30" y="74" width="36" height="12" rx="3" {S}/>
 <line x1="48" y1="8" x2="48" y2="34" {S}/><line x1="62" y1="61" x2="84" y2="61" {S}/>''',
 }
+# 1x, 2x and 3x renders: React Native picks the one that matches the screen, so the glyphs
+# stay sharp on Retina phones instead of a 96 px bitmap being stretched.
+import os
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'icons')
 for k,v in G.items():
     svg=f'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">{v}</svg>'
-    cairosvg.svg2png(bytestring=svg.encode(), write_to=f'equip_{k}.png', output_width=96, output_height=96)
+    for scale, suffix in ((1, ''), (2, '@2x'), (3, '@3x')):
+        cairosvg.svg2png(bytestring=svg.encode(), write_to=os.path.join(OUT, f'equip_{k}{suffix}.png'), output_width=96*scale, output_height=96*scale)

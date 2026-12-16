@@ -1,7 +1,8 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useHud, useTheme } from '@/hooks/use-theme';
+import { infoCode, type InfoKind } from '@/constants/colour-codes';
+import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
 
 import { HudCorners, MONO } from './level/system-panel';
 import { Icon, Small, type IconName } from './ui';
@@ -13,6 +14,8 @@ export type SheetAction = {
   destructive?: boolean;
   /** Greyed out and not tappable (e.g. "Move up" on the first exercise) */
   disabled?: boolean;
+  /** Colour of the icon tile, so actions are told apart at a glance (destructive is always rose) */
+  tone?: InfoKind;
 };
 
 /**
@@ -21,6 +24,7 @@ export type SheetAction = {
  */
 export function ActionSheet({ visible, title, subtitle, actions, onClose }: { visible: boolean; title?: string; subtitle?: string; actions: SheetAction[]; onClose: () => void }) {
   const t = useTheme();
+  const scheme = useSchemeName();
   const bottom = useSafeAreaInsets().bottom;
   // Level Up mode: a system window (square frame, glowing corner brackets, monospaced header).
   const hud = useHud();
@@ -51,7 +55,14 @@ export function ActionSheet({ visible, title, subtitle, actions, onClose }: { vi
               accessibilityState={{ disabled: !!a.disabled }}
               style={({ pressed }) => [styles.item, { opacity: a.disabled ? 0.45 : 1, backgroundColor: pressed ? t.backgroundSelected : 'transparent' }]}
             >
-              <Icon name={a.icon} size={22} color={a.destructive && !a.disabled ? t.danger : t.accent} />
+              {(() => {
+                const c = a.destructive ? infoCode('delete', scheme) : a.tone ? infoCode(a.tone, scheme) : { tint: t.accentDim, text: t.accent };
+                return (
+                  <View style={[styles.tile, { backgroundColor: c.tint }, hud && { borderRadius: 3 }]}>
+                    <Icon name={a.icon} size={19} color={c.text} />
+                  </View>
+                );
+              })()}
               <Text style={[{ color, fontSize: 16, fontWeight: '600' }, hud && { fontFamily: MONO, fontSize: 14, letterSpacing: 0.8 }]}>{hud ? `› ${a.label}` : a.label}</Text>
             </Pressable>
           );
@@ -69,6 +80,7 @@ const styles = StyleSheet.create({
   sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 8 },
   hudSheet: { borderTopLeftRadius: 4, borderTopRightRadius: 4, borderWidth: 1, borderBottomWidth: 0, marginHorizontal: 6, shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: 0, height: 0 }, elevation: 12 },
   grabber: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, minHeight: 52 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, minHeight: 54 },
+  tile: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   cancel: { marginHorizontal: 16, marginTop: 8, borderRadius: 12, minHeight: 50, alignItems: 'center', justifyContent: 'center' },
 });

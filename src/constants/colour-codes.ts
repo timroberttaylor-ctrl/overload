@@ -107,3 +107,28 @@ export function muscleCode(muscle: string, scheme: SchemeName): Code {
   const g = (MUSCLE_HUE as Record<string, keyof typeof HUES>)[muscle] ? (muscle as MuscleGroup) : groupOf(muscle);
   return HUES[g ? MUSCLE_HUE[g] : 'neutral'](scheme);
 }
+
+/**
+ * Information colours in the workout logger, so each kind of number reads at a glance:
+ * last time (sky), better than last time (green), below it (orange), the same (neutral),
+ * your best (gold) and deleting (rose).
+ */
+export type InfoKind = 'history' | 'up' | 'down' | 'same' | 'best' | 'delete' | 'note' | 'warmup' | 'move' | 'howto' | 'swap';
+
+const INFO_HUE: Record<InfoKind, keyof typeof HUES> = {
+  history: 'sky',
+  up: 'green',
+  down: 'orange',
+  same: 'neutral',
+  best: 'gold',
+  delete: 'rose',
+  note: 'amber',
+  warmup: 'orange',
+  move: 'slate',
+  howto: 'blue',
+  swap: 'violet',
+};
+
+export function infoCode(kind: InfoKind, scheme: SchemeName): Code {
+  return HUES[INFO_HUE[kind]](scheme);
+}

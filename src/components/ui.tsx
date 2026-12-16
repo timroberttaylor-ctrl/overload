@@ -2,6 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SymbolView, type SymbolWeight } from 'expo-symbols';
+
+import { SF_SYMBOLS } from '@/components/sf-icons';
 
 import { KEYBOARD_DONE_ID } from '@/components/keyboard-done';
 import { HudCorners, MONO } from '@/components/level/system-panel';
@@ -10,9 +13,19 @@ import { useHud, useTheme } from '@/hooks/use-theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
-export function Icon({ name, size = 20, color }: { name: IconName; size?: number; color?: string }) {
+/**
+ * App icon. On iPhone it draws the matching SF Symbol (see sf-icons.ts) so icons are native,
+ * sharp and weight-matched to the text; Android and web use Ionicons. `weight` follows SF
+ * Symbol weights (iOS only).
+ */
+export function Icon({ name, size = 20, color, weight = 'medium' }: { name: IconName; size?: number; color?: string; weight?: SymbolWeight }) {
   const t = useTheme();
-  return <Ionicons name={name} size={size} color={color ?? t.text} />;
+  const c = color ?? t.text;
+  const fallback = <Ionicons name={name} size={size} color={c} />;
+  const sf = Platform.OS === 'ios' ? SF_SYMBOLS[name] : undefined;
+  if (!sf) return fallback;
+  // SF Symbols sit slightly smaller than Ionicons at the same box size.
+  return <SymbolView name={sf} size={Math.round(size * 0.92)} tintColor={c} weight={weight} resizeMode="scaleAspectFit" fallback={fallback} style={{ width: size, height: size }} />;
 }
 
 export function Screen({ children, scroll = true, edges = ['top'], padded = true }: { children: ReactNode; scroll?: boolean; edges?: ('top' | 'bottom')[]; padded?: boolean }) {
@@ -93,7 +106,7 @@ export function Card({ children, onPress, style, raised }: { children: ReactNode
 }
 
 /** Tappable list row with an optional leading icon and trailing chevron. */
-export function ListRow({ title, subtitle, icon, leading, onPress, right }: { title: string; subtitle?: string; icon?: IconName; leading?: ReactNode; onPress?: () => void; right?: ReactNode }) {
+export function ListRow({ title, subtitle, icon, leading, onPress, right, extra }: { title: string; subtitle?: string; icon?: IconName; leading?: ReactNode; onPress?: () => void; right?: ReactNode; /** Shown under the subtitle, e.g. coloured tags */ extra?: ReactNode }) {
   const t = useTheme();
   return (
     <Pressable
@@ -113,6 +126,7 @@ export function ListRow({ title, subtitle, icon, leading, onPress, right }: { ti
           {title}
         </Text>
         {subtitle ? <Small>{subtitle}</Small> : null}
+        {extra ?? null}
       </View>
       {right ?? (onPress ? <Icon name="chevron-forward" size={18} color={t.textSecondary} /> : null)}
     </Pressable>

@@ -57,7 +57,7 @@ export default function LibraryScreen() {
         }
         renderItem={({ item }) => (
           <ListRow
-            leading={<ExerciseThumb exerciseId={item.id} equipment={item.equipment} />}
+            leading={<ExerciseThumb exerciseId={item.id} equipment={item.equipment} muscle={item.primaryMuscle} />}
             title={item.name}
             subtitle={`${item.primaryMuscle} · ${item.equipment}${item.isCustom ? ' · custom' : ''}`}
             onPress={() =>

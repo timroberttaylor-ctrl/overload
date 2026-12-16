@@ -15,7 +15,7 @@ export function hasDemo(exerciseId: string) {
  * Start/end position illustration that flips between the two frames so it reads
  * like a slow animation. Tap to pause. Falls back to an icon when no image exists.
  */
-export function ExerciseDemo({ exerciseId, equipment, size = 'lg', onPress }: { exerciseId: string; equipment?: string; size?: 'lg' | 'sm'; onPress?: () => void }) {
+export function ExerciseDemo({ exerciseId, equipment, size = 'lg', onPress, tint }: { exerciseId: string; equipment?: string; size?: 'lg' | 'sm'; onPress?: () => void; tint?: { bg: string; fg: string } }) {
   const t = useTheme();
   const media = EXERCISE_MEDIA[exerciseId];
   const [frame, setFrame] = useState(0);
@@ -29,9 +29,9 @@ export function ExerciseDemo({ exerciseId, equipment, size = 'lg', onPress }: { 
 
   const box = size === 'lg' ? styles.lg : styles.sm;
   const content = media ? (
-    <Image source={media.frames[frame]} resizeMode="contain" style={[box, { tintColor: t.text }]} accessibilityLabel="Exercise demonstration" />
+    <Image source={media.frames[frame]} resizeMode="contain" style={[box, { tintColor: tint?.fg ?? t.text }]} accessibilityLabel="Exercise demonstration" />
   ) : (
-    <EquipmentIcon equipment={equipment ?? 'other'} size={size === 'lg' ? 48 : 22} color={t.textSecondary} />
+    <EquipmentIcon equipment={equipment ?? 'other'} size={size === 'lg' ? 48 : 22} color={tint?.fg ?? t.textSecondary} />
   );
 
   return (
@@ -40,7 +40,7 @@ export function ExerciseDemo({ exerciseId, equipment, size = 'lg', onPress }: { 
         onPress={onPress ?? (() => setPaused((p) => !p))}
         accessibilityRole="button"
         accessibilityLabel={onPress ? 'Open exercise' : paused ? 'Play demonstration' : 'Pause demonstration'}
-        style={[styles.frame, size === 'lg' ? styles.frameLg : styles.frameSm, { backgroundColor: t.backgroundSelected }]}>
+        style={[styles.frame, size === 'lg' ? styles.frameLg : styles.frameSm, { backgroundColor: tint?.bg ?? t.backgroundSelected }]}>
         {content}
         {size === 'lg' && media ? (
           <View style={[styles.badge, { backgroundColor: t.background }]}>

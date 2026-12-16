@@ -2,7 +2,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image, StyleSheet, View } from 'react-native';
 
 import { EXERCISE_MEDIA } from '@/db/seed/exercise-media';
-import { useTheme } from '@/hooks/use-theme';
+import { muscleCode } from '@/constants/colour-codes';
+import { useSchemeName, useTheme } from '@/hooks/use-theme';
 
 import { Icon } from './ui';
 
@@ -36,15 +37,20 @@ export function EquipmentIcon({ equipment, size = 22, color }: { equipment: stri
  * List thumbnail for an exercise: the start-position illustration when we have one,
  * otherwise an icon for its equipment.
  */
-export function ExerciseThumb({ exerciseId, equipment, size = 44 }: { exerciseId: string; equipment: string; size?: number }) {
+export function ExerciseThumb({ exerciseId, equipment, size = 44, tint: tintProp, muscle }: { exerciseId: string; equipment: string; size?: number; tint?: { bg: string; fg: string }; /** Colour the tile by this muscle */ muscle?: string }) {
   const t = useTheme();
+  const scheme = useSchemeName();
+  const mc = muscle ? muscleCode(muscle, scheme) : null;
+  const tint = tintProp ?? (mc ? { bg: mc.tint, fg: mc.text } : undefined);
   const media = EXERCISE_MEDIA[exerciseId];
+  // With a tint (usually the muscle's colour) the drawing and its tile take that colour.
+  const fg = tint?.fg ?? t.accent;
   return (
-    <View style={[styles.box, { width: size, height: size, borderRadius: Math.round(size * 0.24), backgroundColor: t.backgroundSelected }]}>
+    <View style={[styles.box, { width: size, height: size, borderRadius: Math.round(size * 0.24), backgroundColor: tint?.bg ?? t.backgroundSelected }]}>
       {media ? (
-        <Image source={media.frames[0]} resizeMode="contain" style={{ width: size - 6, height: size - 6, tintColor: t.accent }} accessibilityIgnoresInvertColors />
+        <Image source={media.frames[0]} resizeMode="contain" style={{ width: size - 6, height: size - 6, tintColor: fg }} accessibilityIgnoresInvertColors />
       ) : (
-        <EquipmentIcon equipment={equipment} size={Math.round(size * 0.5)} />
+        <EquipmentIcon equipment={equipment} size={Math.round(size * 0.5)} color={fg} />
       )}
     </View>
   );

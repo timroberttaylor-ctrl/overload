@@ -110,7 +110,7 @@ export function ExercisePicker({
             const subtitle = last ? `${daysAgo(last.date, today)} · ${setsText(last.sets, unit)}` : `${item.primaryMuscle} · ${item.equipment}${item.isCustom ? ' · custom' : ''}`;
             return (
               <ListRow
-                leading={<ExerciseThumb exerciseId={item.id} equipment={item.equipment} />}
+                leading={<ExerciseThumb exerciseId={item.id} equipment={item.equipment} tint={{ bg: muscleCode(item.primaryMuscle, scheme).tint, fg: muscleCode(item.primaryMuscle, scheme).text }} />}
                 title={item.name}
                 subtitle={subtitle}
                 right={<Icon name="add-circle" size={26} color={t.accent} />}

@@ -56,7 +56,7 @@ export function SwapSheet({ visible, exercise, allowProgram, onClose, onPick }: 
                 onPick(item.id, scope);
               }}>
               <Row gap={12} style={{ flexWrap: 'nowrap' }}>
-                <ExerciseThumb exerciseId={item.id} equipment={item.equipment} />
+                <ExerciseThumb exerciseId={item.id} equipment={item.equipment} muscle={item.primaryMuscle} />
                 <View style={{ flex: 1 }}>
                   <Body>{item.name}</Body>
                   <Small>

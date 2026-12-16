@@ -1,13 +1,13 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { KEYBOARD_DONE_ID } from '@/components/keyboard-done';
 import { MONO } from '@/components/level/system-panel';
-import { setCompact } from '@/core/set-text';
+import { compareSet, setCompact } from '@/core/set-text';
 import { parseWeightInput, weightInputValue, type WeightUnit } from '@/core/units';
 import type { SetLog } from '@/db/repositories/sessions';
-import { effortBand, effortCode, setCode, type SetKind } from '@/constants/colour-codes';
+import { effortBand, effortCode, infoCode, setCode, type SetKind } from '@/constants/colour-codes';
+import { Icon } from '@/components/ui';
 import { useHud, useSchemeName, useTheme } from '@/hooks/use-theme';
 import { useKeyboardAction } from '@/state/keyboard-action';
 
@@ -26,6 +26,9 @@ type Props = {
   previous?: { weightKg: number; reps: number } | null;
   /** Tap on the set number: the set menu (type, note, delete) */
   onChipPress?: () => void;
+  /** Edit mode: a red delete button takes the place of the tick */
+  editing?: boolean;
+  onDelete?: () => void;
   highlighted?: boolean;
   /** This set beat a record when it was logged */
   pr?: boolean;
@@ -49,7 +52,7 @@ type Field = 'weight' | 'reps' | 'rpe';
  * Keyboard flow: Enter (Android) or the bar above the number pad (iOS) moves
  * weight → reps → RPE, and Enter on RPE logs the set, same as tapping the tick.
  */
-export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSaveDraft, onToggle, onLongPress, onChipPress }: Props) {
+export function SetRow({ set, label, unit, highlighted, pr, previous, onSaveDraft, onToggle, onLongPress, onChipPress, editing, onDelete }: Props) {
   const t = useTheme();
   const scheme = useSchemeName();
   const hud = useHud();
@@ -59,6 +62,11 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
   const values = (): SetValues => ({ weightKg: parseWeightInput(w, unit), reps: parseReps(r), rpe: parseRpe(rpe) });
   const save = () => onSaveDraft(values());
   const done = set.completed;
+  // Against last time: green when you beat it, orange when below. Shown once the set is logged,
+  // or as soon as you type numbers that differ from last time.
+  const cmp = previous ? compareSet({ weightKg: parseWeightInput(w, unit), reps: parseReps(r) }, previous, unit) : null;
+  const showCmp = !!cmp && (done ? true : cmp.dir !== 'same');
+  const cmpCode = showCmp && cmp && cmp.dir !== 'same' ? infoCode(cmp.dir, scheme) : null;
 
   const repsRef = useRef<TextInputInstance>(null);
   const rpeRef = useRef<TextInputInstance>(null);
@@ -105,7 +113,9 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
         style={[styles.labelChip, { backgroundColor: chipBg }, hud && styles.hudChip]}
       >
         {kind === 'pr' ? (
-          <Ionicons name="trophy" size={15} color={chipFg} accessibilityLabel="New record" />
+          <View accessible accessibilityLabel="New record">
+            <Icon name="trophy" size={15} color={chipFg} />
+          </View>
         ) : (
           <Text style={[styles.label, { color: chipFg }, hud && { fontFamily: MONO }]} accessibilityLabel={kind === 'failure' ? `${label}, to failure` : undefined}>
             {kind === 'failure' ? 'F' : label}
@@ -124,12 +134,20 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
           }}
           disabled={!previous || done}
           accessibilityRole="button"
-          accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}. Tap to use` : 'No previous set'}
-          style={styles.prev}
+          accessibilityLabel={previous ? `Last time ${setCompact(previous, unit)}${showCmp && cmp ? `, this set ${cmp.text}` : ''}. Tap to use` : 'No previous set'}
+          style={[styles.prev, cmpCode && { backgroundColor: cmpCode.tint }, hud && styles.hudBox]}
         >
-          <Text style={[styles.prevText, { color: t.textSecondary }, hud && { fontFamily: MONO, fontSize: 12 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-            {previous ? setCompact(previous, unit) : '–'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+            {cmpCode ? <Icon name={cmp!.dir === 'up' ? 'caret-up' : 'caret-down'} size={10} color={cmpCode.text} /> : null}
+            <Text
+              style={[styles.prevText, { color: cmpCode ? cmpCode.text : t.textSecondary }, hud && { fontFamily: MONO, fontSize: 12 }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {previous ? setCompact(previous, unit) : '–'}
+            </Text>
+          </View>
         </Pressable>
       ) : null}
       <View style={styles.cell}>
@@ -191,7 +209,16 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
           accessibilityLabel={`${label} RPE`}
         />
       </View>
-      {onToggle ? (
+      {editing ? (
+        <Pressable
+          onPress={onDelete}
+          accessibilityRole="button"
+          accessibilityLabel={`Delete set ${label}`}
+          style={[styles.tick, { backgroundColor: infoCode('delete', scheme).tint, borderColor: infoCode('delete', scheme).solid }, hud && styles.hudBox]}
+        >
+          <Icon name="trash-outline" size={19} color={infoCode('delete', scheme).text} />
+        </Pressable>
+      ) : onToggle ? (
         <Pressable
           onPress={() => onToggle?.(values())}
           accessibilityRole="button"
@@ -203,7 +230,7 @@ export function SetRow({ set, label, unit, mode, highlighted, pr, previous, onSa
             hud && done && { shadowColor: t.accent, shadowOpacity: 0.8, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
           ]}
         >
-          <Ionicons name="checkmark" size={20} color={done ? t.accentText : t.textSecondary} />
+          <Icon name="checkmark" size={20} color={done ? t.accentText : t.textSecondary} weight="bold" />
         </Pressable>
       ) : null}
     </Pressable>
@@ -219,7 +246,7 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 8, fontSize: 17, fontWeight: '700', textAlign: 'center', fontVariant: ['tabular-nums'] },
   hudBox: { borderRadius: 3 },
   hudChip: { borderRadius: 2 },
-  prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 42 },
+  prev: { flex: 1.1, alignItems: 'center', justifyContent: 'center', minHeight: 42, borderRadius: 10, paddingHorizontal: 2 },
   prevText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   tick: { width: 44, height: 42, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
 });

@@ -5,6 +5,7 @@ import { useState, type ComponentProps } from 'react';
 import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/ui';
 import { getDb } from '@/db/client';
 import { needsOnboarding } from '@/db/repositories/onboarding';
 import { Fonts } from '@/constants/theme';
@@ -41,7 +42,7 @@ export default function TabLayout() {
         tabBarInactiveTintColor: t.textSecondary,
         tabBarLabelStyle: hud ? { fontSize: 10, fontWeight: '700', fontFamily: Fonts?.mono, letterSpacing: 1, textTransform: 'uppercase' } : { fontSize: 11, fontWeight: '700' },
         tabBarStyle: { backgroundColor: t.background, borderTopColor: t.border, borderTopWidth: StyleSheet.hairlineWidth, height: 56 + Math.max(bottom, 8), paddingTop: 6, paddingBottom: Math.max(bottom, 8) },
-        tabBarIcon: ({ color, focused }) => <Ionicons name={(ICONS[route.name] ?? ['ellipse', 'ellipse-outline'])[focused ? 0 : 1]} size={22} color={color as string} />,
+        tabBarIcon: ({ color, focused }) => <Icon name={(ICONS[route.name] ?? ['ellipse', 'ellipse-outline'])[focused ? 0 : 1]} size={23} color={color as string} weight={focused ? 'semibold' : 'regular'} />,
       })}>
       <Tabs.Screen name="index" options={{ title: 'Train' }} />
       <Tabs.Screen name="programs" options={{ title: 'Programs' }} />
