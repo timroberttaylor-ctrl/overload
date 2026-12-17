@@ -67,6 +67,7 @@ export const SF_SYMBOLS: Record<string, SFSymbol> = {
   remove: 'minus',
   'remove-circle': 'minus.circle.fill',
   'scale-outline': 'scalemass',
+  search: 'magnifyingglass',
   settings: 'gearshape.fill',
   'settings-outline': 'gearshape',
   'shield-checkmark-outline': 'checkmark.shield',

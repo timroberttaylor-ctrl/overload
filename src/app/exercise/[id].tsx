@@ -1,23 +1,25 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 
 import { ExerciseDemo } from '@/components/exercise-demo';
 
-import { MiniBars } from '@/components/mini-bars';
 import { ExerciseThumb } from '@/components/exercise-thumb';
-import { Body, Button, Card, Display, Field, H2, Icon, ListRow, Row, Screen, Small, Stat, StatStrip, Tag } from '@/components/ui';
+import { Body, Button, Card, Display, Field, H2, Icon, ListRow, Row, Screen, Small } from '@/components/ui';
+import { LiftStory } from '@/components/lift-story';
+import { isoDate } from '@/core/dates';
+import { monthLabel } from '@/core/history';
+import { liftHistory } from '@/db/repositories/history';
 import { getDb } from '@/db/client';
 import { MEDIA_CREDIT } from '@/db/seed/exercise-media';
-import { muscleCode } from '@/constants/colour-codes';
-import { useSchemeName, useTheme } from '@/hooks/use-theme';
+import { useTheme } from '@/hooks/use-theme';
 import { isSafeWebUrl } from '@/core/safe-url';
-import { formatWeight } from '@/core/units';
 import { getExercise, setExerciseMediaUrl, suggestAlternatives } from '@/db/repositories/exercises';
-import { exerciseProgress } from '@/db/repositories/sessions';
 import { getSettings } from '@/db/repositories/settings';
 import { useDbQuery } from '@/hooks/use-db-query';
 import { parseMuscles } from '@/core/json';
+
+const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
 
 /** Only ever hand plain web links to the OS - never intent://, file:// or other app schemes. */
 function openMediaLink(url: string | null) {
@@ -30,19 +32,17 @@ function openMediaLink(url: string | null) {
 
 export default function ExerciseScreen() {
   const t = useTheme();
-  const scheme = useSchemeName();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [editingLink, setEditingLink] = useState<string | null>(null);
   const [data, refresh] = useDbQuery((db) => ({
     ex: getExercise(db, id),
     alts: suggestAlternatives(db, id, 5),
-    progress: exerciseProgress(db, id),
+    history: liftHistory(db, id),
     unit: getSettings(db).units,
   }));
   if (!data?.ex) return null;
-  const { ex, alts, progress, unit } = data;
-  const fmt = (kg: number) => formatWeight(kg, unit);
-  const chron = [...progress.sessions].reverse().slice(-20);
+  const { ex, alts, history, unit } = data;
+  const logged = history.sessions.length > 0;
   const secondary = parseMuscles(ex.secondaryMuscles);
   const saveLink = () => {
     try {
@@ -56,18 +56,22 @@ export default function ExerciseScreen() {
 
   return (
     <Screen edges={[]}>
+      <View style={{ gap: 2 }}>
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+          <Display style={{ flex: 1 }}>{ex.name}</Display>
+          {ex.isCustom ? <Button compact variant="secondary" icon="create-outline" title="Edit" onPress={() => router.push({ pathname: '/exercise/edit', params: { id: ex.id } })} /> : null}
+        </Row>
+        <Small>
+          {[cap(ex.primaryMuscle), ...secondary.map(cap)].join(', ')}
+          {` · ${cap(ex.equipment)}`}
+          {logged ? ` · ${history.sessions.length} session${history.sessions.length === 1 ? '' : 's'} since ${monthLabel(history.sessions[0].date, isoDate())}` : ''}
+        </Small>
+      </View>
+
+      {logged ? <LiftStory history={history} unit={unit} /> : null}
+
+      {logged ? <H2 style={{ marginTop: 8 }}>How to do it</H2> : null}
       <ExerciseDemo exerciseId={ex.id} equipment={ex.equipment} />
-      <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-        <Display style={{ flex: 1 }}>{ex.name}</Display>
-        {ex.isCustom ? <Button compact variant="secondary" icon="create-outline" title="Edit" onPress={() => router.push({ pathname: '/exercise/edit', params: { id: ex.id } })} /> : null}
-      </Row>
-      <Row gap={6}>
-        <Tag label={ex.primaryMuscle} code={muscleCode(ex.primaryMuscle, scheme)} />
-        {secondary.map((m) => (
-          <Tag key={m} label={m} />
-        ))}
-        <Tag label={ex.equipment} />
-      </Row>
       <Card raised>
         <Row gap={8}>
           <Icon name="bulb-outline" size={20} color={t.accent} />
@@ -100,42 +104,7 @@ export default function ExerciseScreen() {
           </>
         )}
       </Card>
-      <Card>
-        <H2>Progress</H2>
-        {progress.sessions.length ? (
-          <>
-            <StatStrip>
-              <Stat value={progress.bestE1RM ? fmt(progress.bestE1RM.valueKg) : '–'} label="Best e1RM" />
-              <Stat value={progress.heaviest ? `${fmt(progress.heaviest.weightKg)}×${progress.heaviest.reps}` : '–'} label="Heaviest" />
-              <Stat value={String(progress.sessions.length)} label="Sessions" />
-            </StatStrip>
-            {chron.length > 1 ? <MiniBars values={chron.map((x) => x.e1rmKg)} labels={chron.map((x) => x.date.slice(5))} /> : null}
-            <Small>Estimated 1RM per session (Epley, counting reps in reserve when you log RPE).</Small>
-          </>
-        ) : (
-          <Body muted>Not logged yet. Default load step: {ex.defaultIncrementKg} kg.</Body>
-        )}
-      </Card>
-      {progress.repRecords.length ? (
-        <Card>
-          <H2>Rep records</H2>
-          {progress.repRecords.map((r) => (
-            <Small key={r.reps} muted={false}>
-              {r.reps} rep{r.reps > 1 ? 's' : ''}: {fmt(r.weightKg)} ({r.date})
-            </Small>
-          ))}
-        </Card>
-      ) : null}
-      {progress.sessions.length ? (
-        <Card>
-          <H2>History</H2>
-          {progress.sessions.slice(0, 15).map((x) => (
-            <Small key={x.sessionId} muted={false}>
-              {x.date}: {x.sets.map((s) => `${fmt(s.weightKg)}×${s.reps}${s.rpe ? `@${s.rpe}` : ''}`).join(', ')}
-            </Small>
-          ))}
-        </Card>
-      ) : null}
+      {!logged ? <Body muted>{`Not logged yet. Default load step: ${ex.defaultIncrementKg} kg.`}</Body> : null}
       {alts.length ? (
         <Card>
           <H2>Alternatives</H2>
