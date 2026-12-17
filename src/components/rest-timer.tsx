@@ -1,4 +1,4 @@
-import { setAudioModeAsync, useAudioPlayer, type AudioPlayer } from 'expo-audio';
+import { setAudioModeAsync } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,30 +8,12 @@ import { useHud, useTheme } from '@/hooks/use-theme';
 import { HudCorners, MONO } from '@/components/level/system-panel';
 import { endRestActivity, startRestActivity, updateRestActivity } from '@/integrations/live-activity';
 import { cancelRestAlert, scheduleRestAlert } from '@/integrations/rest-alert';
+import { playCountIn, playGo, preloadRestSounds } from '@/integrations/rest-sounds';
 
-const TICK = require('../../assets/sounds/rest-tick.wav');
-const DONE = require('../../assets/sounds/rest-done.wav');
 /** Short count-in beeps before the go beep (scripts/make-rest-sounds.py makes the sounds) */
 const COUNT_IN = 2;
-
-/**
- * Play a sound from its start. A player that has already played sits at its end, and its
- * rewind (seekTo) is asynchronous: calling play() before it completes plays silence. So a
- * fresh player plays straight away, and a used one rewinds first.
- */
-function beep(p: AudioPlayer) {
-  try {
-    if (p.currentTime > 0) {
-      p.seekTo(0)
-        .then(() => p.play())
-        .catch(() => {});
-    } else {
-      p.play();
-    }
-  } catch {
-    // Sound is a nicety; never break the timer over it.
-  }
-}
+/** How long "Go" stays on screen after the rest ends, so the GO beep and the cue land together */
+const GO_HOLD_MS = 900;
 
 /**
  * Countdown driven by an end timestamp, so it stays correct if the app is backgrounded.
@@ -59,12 +41,13 @@ export function RestTimer({
   const hud = useHud();
   const [now, setNow] = useState(() => Date.now());
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
-  // One player per beep, so "beep, beep" never waits on a rewind between them.
-  const tick2 = useAudioPlayer(TICK);
-  const tick1 = useAudioPlayer(TICK);
-  const done = useAudioPlayer(DONE);
   const lastBeep = useRef<number | null>(null);
+  // At zero the bar shows "Go" for a moment before closing
+  const going = left === 0;
 
+  useEffect(() => {
+    if (sound) preloadRestSounds();
+  }, [sound]);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 250);
     // Play the beeps over the lifter's music without touching it. 'duckOthers' lowered other
@@ -101,15 +84,22 @@ export function RestTimer({
     // "beep, beep, BEEP": short beeps at 2 and 1, then the louder, higher, longer go beep at 0.
     if (left >= 1 && left <= COUNT_IN && lastBeep.current !== left) {
       lastBeep.current = left;
-      if (sound) beep(left === 2 ? tick2 : tick1);
+      if (sound) playCountIn(left);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    if (left === 0) {
-      if (sound) beep(done);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      onDone();
-    }
-  }, [left, onDone, sound, tick1, tick2, done]);
+    if (left > COUNT_IN) lastBeep.current = null; // +15 after the count-in: count in again
+  }, [left, sound]);
+  useEffect(() => {
+    if (!going) return;
+    if (sound) playGo();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    // Close the bar a moment after GO. The GO beep's player isn't owned by the bar, so closing
+    // it can't cut the sound off (that was the missing third beep).
+    const id = setTimeout(onDone, GO_HOLD_MS);
+    return () => clearTimeout(id);
+    // Once per reaching zero; onDone/sound changes mustn't replay the beep.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [going]);
 
   const mm = Math.floor(left / 60);
   const ss = String(left % 60).padStart(2, '0');
@@ -129,7 +119,7 @@ export function RestTimer({
           { color: t.accentText },
           hud && { color: left <= COUNT_IN ? t.warning : t.accent, fontFamily: MONO, letterSpacing: 1.5, textShadowColor: t.accent, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
         ]} accessibilityRole="timer" accessibilityLabel={`${title}, ${mm} minutes ${left % 60} seconds left`}>
-        {hud ? `${title.toUpperCase()} ${mm}:${ss}` : `${title} ${mm}:${ss}`}
+        {going ? (hud ? 'GO' : 'Go') : hud ? `${title.toUpperCase()} ${mm}:${ss}` : `${title} ${mm}:${ss}`}
       </Text>
       <View style={styles.actions}>
         <Btn label="−15" a11y="Remove 15 seconds" onPress={() => onChange(endsAt - 15_000)} />
