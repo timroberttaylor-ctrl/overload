@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { monthLabel, movementGroup, recordsBySession, trend, weekLabel } from '@/core/history';
-import { liftHistory, progressHistory } from '@/db/repositories/history';
-import { addExerciseToSession, finishSession, getSessionDetail, logSet, startQuickSession } from '@/db/repositories/sessions';
+import { getActiveEnrolment, programDayPlan, startProgram } from '@/db/repositories/enrolments';
+import { liftHistory, programHistory, progressHistory } from '@/db/repositories/history';
+import { addExerciseToSession, completeRestDay, finishSession, getSessionDetail, logSet, startProgramSession, startQuickSession } from '@/db/repositories/sessions';
 import type { DB } from '@/db/types';
 import { createTestDb } from './helpers';
 
@@ -101,5 +102,62 @@ describe('progress history', () => {
     expect(h.repBests.find((r) => r.reps === 12)).toMatchObject({ weightKg: 70 });
     expect(liftHistory(db, 'deadlift').sessions).toHaveLength(0);
     void DAY;
+  });
+});
+
+
+/** Runs the program's next day: logs every working set (weight per exercise, +bump each week) or a rest day. */
+function nextDay(db: DB, date: string, bump: number, skipLog = false) {
+  const e = getActiveEnrolment(db)!;
+  const plan = programDayPlan(db, e, e.currentDayIndex);
+  if (plan.day.isRest) {
+    completeRestDay(db, e.id, plan.programDay);
+    return;
+  }
+  const s = startProgramSession(db, { enrolmentId: e.id, programDay: plan.programDay, date, now: at(date) });
+  if (skipLog) {
+    // log one set only: a partial workout
+    const first = getSessionDetail(db, s.id)!.groups[0].sets.find((x) => x.setType !== 'warmup')!;
+    logSet(db, first.id, { weightKg: 50 + bump, reps: 8 }, at(date));
+  } else {
+    for (const g of getSessionDetail(db, s.id)!.groups) for (const x of g.sets.filter((y) => y.setType !== 'warmup')) logSet(db, x.id, { weightKg: 50 + bump, reps: 8 }, at(date));
+  }
+  finishSession(db, s.id, at(date) + 3_600_000);
+}
+
+describe('program history', () => {
+  it('shows runs, the week grid, main lifts and week-by-week progression', async () => {
+    const { db } = await createTestDb();
+    const e = startProgram(db, 'tpl_upper_lower_4', '2026-11-02');
+    const cycle = programDayPlan(db, e, 0).cycleLength;
+    // Two full weeks, heavier in week 2; the third week's first training day only partly done
+    let day = 0;
+    for (let w = 0; w < 2; w++) for (let i = 0; i < cycle; i++) nextDay(db, `2026-11-${String(2 + day++).padStart(2, '0')}`, w * 2.5);
+    nextDay(db, '2026-11-17', 5, true);
+
+    const h = programHistory(db, 'tpl_upper_lower_4');
+    expect(h.runs).toHaveLength(1);
+    expect(h.run!.id).toBe(e.id);
+    expect(h.columns).toHaveLength(4);
+    expect(h.weeks).toHaveLength(8);
+    expect(h.weeks[0].cells.map((c) => c.state)).toEqual(['done', 'done', 'done', 'done']);
+    expect(h.weeks[2].cells[0].state).toBe('partial');
+    expect(h.weeks[2].cells[1].state).toBe('upcoming');
+    expect(h.weeks[1].cells.some((c) => c.record)).toBe(true); // week 2 was heavier
+    expect(h.workoutsDone).toBe(9);
+    expect(h.currentWeek).toBe(3);
+    expect(h.weeks[7].future).toBe(true);
+
+    expect(h.mainLifts.length).toBeGreaterThan(0);
+    expect(h.mainLifts[0].to.weightKg).toBeGreaterThan(h.mainLifts[0].from.weightKg);
+
+    const d1 = h.progression[0];
+    expect(d1.weeks).toEqual([1, 2, 3]);
+    const row = d1.rows[0];
+    expect(row.cells[0]).toMatchObject({ weightKg: 50, reps: 8, dir: null });
+    expect(row.cells[1]).toMatchObject({ weightKg: 52.5, dir: 'up', record: true });
+
+    // A run that never started shows nothing but the list of runs
+    expect(programHistory(db, 'tpl_ppl_6').run).toBeNull();
   });
 });

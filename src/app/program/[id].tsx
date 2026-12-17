@@ -2,7 +2,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 
+import { Segmented } from '@/components/charts';
 import { DayPlanList } from '@/components/day-plan';
+import { ProgramHistoryView } from '@/components/program-history';
+import { programHistory } from '@/db/repositories/history';
+import { getSettings } from '@/db/repositories/settings';
 import { Body, Button, Card, Display, Eyebrow, H2, Icon, Row, Screen, Small, Stat, StatStrip, Tag } from '@/components/ui';
 import { isoDate } from '@/core/dates';
 import { getDb } from '@/db/client';
@@ -20,8 +24,11 @@ export default function ProgramDetailScreen() {
   const scheme = useSchemeName();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [open, setOpen] = useState<number | null>(null);
-  const [data] = useDbQuery((db) => ({ detail: getTemplateDetail(db, id), active: getActiveEnrolment(db) }));
+  const [tab, setTab] = useState<'plan' | 'history'>('plan');
+  const [runId, setRunId] = useState<string | undefined>();
+  const [data] = useDbQuery((db) => ({ detail: getTemplateDetail(db, id), active: getActiveEnrolment(db), history: programHistory(db, id, runId), unit: getSettings(db).units }));
   if (!data?.detail) return null;
+  const hasHistory = data.history.runs.length > 0;
   const { template, phases, days } = data.detail;
   // First RPE-prescribed lift, used to show how the reps change from phase to phase.
   const mainLift = days.flatMap((d) => d.slots).find((x) => x.slot.rule === 'rpe');
@@ -55,6 +62,20 @@ export default function ProgramDetailScreen() {
         <Display>{template.name}</Display>
         <Body muted>{template.summary}</Body>
       </View>
+      {hasHistory ? (
+        <Segmented
+          label="Program views"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'plan', label: 'Plan' },
+            { value: 'history', label: 'History' },
+          ]}
+        />
+      ) : null}
+      {hasHistory && tab === 'history' ? <ProgramHistoryView history={data.history} unit={data.unit} onPickRun={setRunId} /> : null}
+      {tab === 'plan' || !hasHistory ? (
+        <>
       <StatStrip>
         <Stat value={String(template.daysPerWeek)} label="Days / wk" />
         <Stat value={String(template.weeks)} label="Weeks" />
@@ -155,6 +176,8 @@ export default function ProgramDetailScreen() {
           ) : null}
         </Card>
       ))}
+        </>
+      ) : null}
     </Screen>
   );
 }
